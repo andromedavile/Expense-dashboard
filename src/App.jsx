@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Wallet, TrendingUp, TrendingDown, PiggyBank, Search, Trash2, Download, Upload, AlertTriangle, Undo2, Moon, Sun, LogIn, LogOut, Zap, Lock, Settings, X, Eye, EyeOff } from "lucide-react";
+import { Wallet, TrendingUp, TrendingDown, PiggyBank, Search, Trash2, Download, AlertTriangle, Undo2, Moon, Sun, LogIn, LogOut, Zap, Lock, Settings, X, Eye, EyeOff } from "lucide-react";
 import ThreeBackground from "./ThreeBackground.jsx";
 
 const categories = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
@@ -12,30 +12,6 @@ const CURRENCIES = [
   { code: "CAD", symbol: "C$", label: "Canadian Dollar" },
   { code: "AUD", symbol: "A$", label: "Australian Dollar" },
 ];
-
-function parseCSVLine(text) {
-  const result = [];
-  let current = '';
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '"') {
-      if (inQuotes && text[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (char === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  result.push(current);
-  return result;
-}
 
 function useCountUp(target, duration = 1100) {
   const [value, setValue] = useState(0);
@@ -87,7 +63,7 @@ export default function App() {
   const [expenses, setExpenses] = useState([]);
   const [monthlyIncome, setMonthlyIncome] = useState(0);
   const [savingsGoal, setSavingsGoal] = useState(0);
-  const [currency, setCurrency] = useState("CAD");
+  const [currency, setCurrency] = useState("USD");
   const [showCurrencyDropdown, setShowCurrencyDropdown] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -98,8 +74,8 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [monthFilter] = useState("All");
+  const [liveNow, setLiveNow] = useState(new Date());
   const [error, setError] = useState("");
-  const [importMsg, setImportMsg] = useState("");
   const [lastDeleted, setLastDeleted] = useState(null);
 
   const [darkMode, setDarkMode] = useState(false);
@@ -108,13 +84,14 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authToken, setAuthToken] = useState(() => localStorage.getItem("cf_jwt") || null);
 
-  // Auth State
+  // Auth State (Fixed: Added missing authMsg declaration)
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [showAuthPassword, setShowAuthPassword] = useState(false);
   const [authMode, setAuthMode] = useState("signin");
   const [authMsg, setAuthMsg] = useState("");
 
+  const [bills] = useState([]);
   const [quickAmount, setQuickAmount] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState("Food");
@@ -130,8 +107,13 @@ export default function App() {
     setSavingsGoal(0);
     setLastDeleted(null);
     setError("");
-    setImportMsg("");
+    setCurrency("USD");
   };
+
+  useEffect(() => {
+    const t = setInterval(() => setLiveNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   // Load user session from localStorage on startup
   useEffect(() => {
@@ -165,25 +147,6 @@ export default function App() {
     })();
     return () => { cancelled = true; };
   }, [authToken]);
-
-  // Sync settings updates to backend
-  const updateSettings = async (newIncome, newGoal) => {
-    setMonthlyIncome(newIncome);
-    setSavingsGoal(newGoal);
-    if (!authToken) return;
-    try {
-      await fetch(`${API_URL}/settings`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`
-        },
-        body: JSON.stringify({ monthly_income: newIncome, savings_goal: newGoal, opening_balance: 0 })
-      });
-    } catch (err) {
-      console.error("Failed to sync settings:", err);
-    }
-  };
 
   const signInOrUp = async (e) => {
     e.preventDefault();
@@ -232,16 +195,17 @@ export default function App() {
   const daysPassed = Math.min(now.getDate(), daysInMonth);
   const daysLeft = daysInMonth - daysPassed;
 
-  const monthExpenses = monthFilter === "All" ? expenses : expenses.filter((e) => e.date && e.date.startsWith(monthFilter));
-  const total = monthExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const monthExpenses = monthFilter === "All" ? expenses : expenses.filter((e) => e.date.startsWith(monthFilter));
+  const total = monthExpenses.reduce((sum, e) => sum + e.amount, 0);
   const balance = monthlyIncome - total;
   const savings = Math.max(balance, 0);
+  const savingsPct = savingsGoal > 0 ? Math.min(Math.round((savings / savingsGoal) * 100), 100) : 0;
   const dailyAvg = daysPassed > 0 ? total / daysPassed : total;
   const projected = Math.round(dailyAvg * daysInMonth);
 
   const filtered = useMemo(() => {
     let list = monthExpenses.filter((e) => {
-      const okSearch = (e.title || "").toLowerCase().includes(search.toLowerCase());
+      const okSearch = e.title.toLowerCase().includes(search.toLowerCase());
       const okFilter = filter === "All" || e.category === filter;
       return okSearch && okFilter;
     });
@@ -261,31 +225,9 @@ export default function App() {
   const spentPct = monthlyIncome > 0 ? Math.min(total / monthlyIncome, 1) : 0;
   const animatedSpentPct = useCountUp(spentPct);
 
-  // Add expense & sync with D1
-  const doAddExpense = async (cleanTitle, num, cat, d, freq) => {
-    const tempId = Date.now();
-    const newExp = { id: tempId, title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
+  const doAddExpense = (cleanTitle, num, cat, d, freq) => {
+    const newExp = { id: Date.now(), title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
     setExpenses((prev) => [newExp, ...prev]);
-
-    if (!authToken) return;
-    try {
-      const res = await fetch(`${API_URL}/expenses`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`
-        },
-        body: JSON.stringify({ title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.id) {
-          setExpenses((prev) => prev.map((e) => e.id === tempId ? { ...e, id: data.id } : e));
-        }
-      }
-    } catch (err) {
-      console.error("Failed to save expense to backend:", err);
-    }
   };
 
   const addExpense = (e) => {
@@ -309,101 +251,17 @@ export default function App() {
     setQuickAmount(""); setQuickTitle("");
   };
 
-  const deleteExpense = async (id) => {
+  const deleteExpense = (id) => {
     const found = expenses.find((e) => e.id === id);
     if (!found) return;
     setExpenses((prev) => prev.filter((e) => e.id !== id));
     setLastDeleted(found);
-
-    if (!authToken) return;
-    try {
-      await fetch(`${API_URL}/expenses/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${authToken}` }
-      });
-    } catch (err) {
-      console.error("Failed to delete expense on backend:", err);
-    }
   };
 
   const undoDelete = () => {
     if (!lastDeleted) return;
-    doAddExpense(lastDeleted.title, lastDeleted.amount, lastDeleted.category, lastDeleted.date, lastDeleted.frequency);
+    setExpenses((prev) => [lastDeleted, ...prev]);
     setLastDeleted(null);
-  };
-
-  // CSV Import handling for bank & Mastercard files (e.g. csv301.csv & csv208.csv)
-  const importCSV = async (ev) => {
-    const file = ev.target.files && ev.target.files[0];
-    if (!file) return;
-    const text = await file.text();
-    const lines = text.split(/\r?\n/).filter(Boolean);
-    if (lines.length < 2) {
-      setImportMsg("CSV file is empty.");
-      return;
-    }
-
-    const rows = [];
-    for (let i = 1; i < lines.length; i++) {
-      const parts = parseCSVLine(lines[i]);
-      if (parts.length < 7) continue;
-
-      const accountType = parts[0]?.trim();
-      const dateStr = parts[2]?.trim();
-      const description = parts[4]?.trim() || "Transaction";
-      const amountStr = parts[6]?.trim(); // CAD$ amount is at index 6
-
-      const amt = Number(amountStr);
-      if (isNaN(amt) || amt === 0) continue;
-
-      // Skip credit card payment thank you credits
-      if (accountType === "MasterCard" && amt > 0 && description.toLowerCase().includes("payment")) {
-        continue;
-      }
-
-      // Convert negative bank amounts to positive spending expenses
-      const expenseAmount = Math.abs(amt);
-
-      // Auto-categorize based on merchant title
-      let category = "Other";
-      const dLower = description.toLowerCase();
-      if (dLower.includes("uber") || dLower.includes("presto") || dLower.includes("transit") || dLower.includes("lyft") || dLower.includes("airline")) {
-        category = "Transport";
-      } else if (dLower.includes("mcdonald") || dLower.includes("fox") || dLower.includes("food") || dLower.includes("grocery") || dLower.includes("wal-mart") || dLower.includes("dollarama") || dLower.includes("cafe") || dLower.includes("restaurant")) {
-        category = "Food";
-      } else if (dLower.includes("netflix") || dLower.includes("spotify") || dLower.includes("prime")) {
-        category = "Entertainment";
-      } else if (dLower.includes("amazon") || dLower.includes("shopping") || dLower.includes("store")) {
-        category = "Shopping";
-      }
-
-      let formattedDate = new Date().toISOString().slice(0, 10);
-      if (dateStr) {
-        const parsed = new Date(dateStr);
-        if (!isNaN(parsed.getTime())) {
-          formattedDate = parsed.toISOString().slice(0, 10);
-        }
-      }
-
-      rows.push({
-        title: description,
-        amount: expenseAmount,
-        category: category,
-        date: formattedDate,
-        frequency: "One-time"
-      });
-    }
-
-    if (rows.length > 0) {
-      // Add each imported row to state and sync to backend
-      for (const r of rows) {
-        await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency);
-      }
-      setImportMsg(`Successfully imported and categorized ${rows.length} transactions!`);
-    } else {
-      setImportMsg("No valid transactions found in CSV.");
-    }
-    ev.target.value = "";
   };
 
   const exportCSV = () => {
@@ -475,7 +333,7 @@ export default function App() {
         <span><span className="cat-pill">{e.category}</span>{e.frequency && e.frequency !== "One-time" && <span className="cat-pill">{e.frequency}</span>}{e.date}</span>
       </div>
       <div className="row-right">
-        <strong>{currencySymbol}{Number(e.amount || 0).toFixed(2)}</strong>
+        <strong>{currencySymbol}{e.amount.toFixed(2)}</strong>
         <button onClick={() => deleteExpense(e.id)}><Trash2 size={16} /></button>
       </div>
     </div>
@@ -541,17 +399,10 @@ export default function App() {
           </div>
         </div>
         <div className="settings-row">
-          <label>Income {currencySymbol} <input type="number" value={monthlyIncome} onChange={(e) => updateSettings(Number(e.target.value) || 0, savingsGoal)} /></label>
-          <label>Savings goal {currencySymbol} <input type="number" value={savingsGoal} onChange={(e) => updateSettings(monthlyIncome, Number(e.target.value) || 0)} /></label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <label className="white-btn" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, margin: 0 }}>
-              <Upload size={15} /> Import Bank CSV
-              <input type="file" accept=".csv" onChange={importCSV} style={{ display: "none" }} />
-            </label>
-            <button className="white-btn" onClick={exportCSV}><Download size={15} /> Export CSV</button>
-          </div>
+          <label>Income {currencySymbol} <input type="number" value={monthlyIncome} onChange={(e) => setMonthlyIncome(Number(e.target.value) || 0)} /></label>
+          <label>Savings goal {currencySymbol} <input type="number" value={savingsGoal} onChange={(e) => setSavingsGoal(Number(e.target.value) || 0)} /></label>
+          <button className="white-btn" onClick={exportCSV}><Download size={15} /> Export CSV</button>
         </div>
-        {importMsg && <div className="form-success" style={{ marginTop: 10, color: "var(--good, #10b981)", fontSize: 13 }}>{importMsg}</div>}
       </header>
 
       <div className="stats">
