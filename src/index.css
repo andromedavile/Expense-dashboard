@@ -8,24 +8,24 @@
 }
 
 :root {
-  /* Dark Mode: Midnight Obsidian-Slate */
-  --bg-deep: #0b0f16;
-  --surface: rgba(16, 22, 34, 0.92);
-  --surface-elevated: rgba(22, 30, 46, 0.96);
-  --surface-subtle: rgba(255, 255, 255, 0.035);
-  --input-bg: rgba(9, 13, 22, 0.72);
-  --stroke: rgba(203, 213, 225, 0.14);
-  --stroke-strong: rgba(203, 213, 225, 0.28);
+  /* Dark Mode: Midnight Obsidian-Slate (60-30-10) */
+  --bg-deep: #090d14;
+  --surface: rgba(15, 21, 33, 0.90);
+  --surface-elevated: rgba(20, 28, 44, 0.96);
+  --surface-subtle: rgba(255, 255, 255, 0.04);
+  --input-bg: rgba(8, 12, 20, 0.78);
+  --stroke: rgba(203, 213, 225, 0.13);
+  --stroke-strong: rgba(203, 213, 225, 0.26);
 
-  --ink: #f1f5f9;
+  --ink: #f8fafc;
   --ink-dim: #94a3b8;
   --ink-muted: #64748b;
 
   /* Accent & Semantic (10% budget) */
   --accent: #38bdf8;
   --accent-solid: #0ea5e9;
-  --accent-grad: linear-gradient(135deg, #0284c7, #0369a1);
-  --accent-tint: rgba(56, 189, 248, 0.14);
+  --accent-grad: linear-gradient(135deg, #0ea5e9, #0369a1);
+  --accent-tint: rgba(56, 189, 248, 0.13);
 
   --good: #34d399;
   --good-tint: rgba(52, 211, 153, 0.12);
@@ -36,7 +36,7 @@
 
   --radius: 16px;
   --radius-sm: 10px;
-  --shadow: 0 12px 32px rgba(2, 6, 14, 0.42);
+  --shadow: 0 14px 36px rgba(2, 6, 16, 0.44);
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-body: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -44,31 +44,31 @@
 
 /* Light Mode: Misty Silver-Pearl */
 .app:not(.dark) {
-  --bg-deep: #dfe5ee;
-  --surface: rgba(249, 250, 252, 0.93);
-  --surface-elevated: rgba(255, 255, 255, 0.97);
-  --surface-subtle: rgba(15, 23, 42, 0.035);
-  --input-bg: rgba(255, 255, 255, 0.9);
-  --stroke: rgba(15, 23, 42, 0.11);
+  --bg-deep: #dce3ed;
+  --surface: rgba(250, 251, 253, 0.92);
+  --surface-elevated: rgba(255, 255, 255, 0.98);
+  --surface-subtle: rgba(15, 23, 42, 0.038);
+  --input-bg: rgba(255, 255, 255, 0.92);
+  --stroke: rgba(15, 23, 42, 0.10);
   --stroke-strong: rgba(15, 23, 42, 0.22);
 
   --ink: #0f172a;
   --ink-dim: #475569;
   --ink-muted: #64748b;
 
-  --accent: #0369a1;
-  --accent-solid: #0284c7;
+  --accent: #0284c7;
+  --accent-solid: #0369a1;
   --accent-grad: linear-gradient(135deg, #0f172a, #1e293b);
-  --accent-tint: rgba(2, 132, 199, 0.1);
+  --accent-tint: rgba(2, 132, 199, 0.10);
 
   --good: #059669;
-  --good-tint: rgba(5, 150, 105, 0.1);
+  --good-tint: rgba(5, 150, 105, 0.10);
   --bad: #dc2626;
   --bad-tint: rgba(220, 38, 38, 0.09);
-  --warn: #b45309;
-  --warn-tint: rgba(217, 119, 6, 0.1);
+  --warn: #d97706;
+  --warn-tint: rgba(217, 119, 6, 0.10);
 
-  --shadow: 0 10px 28px rgba(15, 23, 42, 0.09);
+  --shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
 }
 
 html,
@@ -140,9 +140,9 @@ h1, h2, h3, h4 {
 .app {
   position: relative;
   isolation: isolate;
-  max-width: 1320px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 20px 24px 64px;
+  padding: 22px 28px 68px;
   min-height: 100vh;
 }
 
@@ -152,7 +152,7 @@ h1, h2, h3, h4 {
 }
 
 .app.dark {
-  letter-spacing: 0.005em;
+  letter-spacing: 0.008em;
 }
 
 /* --- TOP BAR CONTRACT: 1 ROW, 3 ZONES --- */
@@ -164,8 +164,8 @@ h1, h2, h3, h4 {
   background: var(--surface);
   border: 1px solid var(--stroke);
   border-radius: var(--radius);
-  padding: 12px 22px;
-  box-shadow: var(--shadow);
+  padding: 13px 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow);
   margin-bottom: 18px;
 }
 
@@ -518,6 +518,12 @@ select:focus {
   gap: 14px;
   align-items: flex-start;
   padding: 18px;
+  transition: border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stat:hover {
+  border-color: var(--stroke-strong);
+  transform: translateY(-1px);
 }
 
 .stat-icon {
