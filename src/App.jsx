@@ -268,7 +268,7 @@ export default function App() {
 
   const filtered = useMemo(() => {
     return expenses.filter((e) => {
-      const okSearch = (e.title || "").toLowerCase().includes(search.toLowerCase());
+      const okSearch = (e.title || "").toLowerCase().includes(search.toLowerCase()) || (e.category || "").toLowerCase().includes(search.toLowerCase());
       const okFilter = filter === "All" || e.category === filter;
       return okSearch && okFilter;
     });
@@ -376,6 +376,7 @@ export default function App() {
     setLastDeleted(null);
   };
 
+  // Robust CSV Parser ignoring account numbers and tagging account sources
   const importCSV = async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;
@@ -391,7 +392,7 @@ export default function App() {
       const parts = parseCSVLine(lines[i]);
       if (parts.length < 7) continue;
 
-      const accountType = parts[0]?.trim();
+      const rawAccountType = parts[0]?.trim() || ""; // e.g. "MasterCard", "Chequing", "Savings"
       const dateStr = parts[2]?.trim();
       const description = parts[4]?.trim() || "Transaction";
       const amountStr = parts[6]?.trim();
@@ -399,11 +400,32 @@ export default function App() {
       const amt = Number(amountStr);
       if (isNaN(amt) || amt === 0) continue;
 
-      if (accountType === "MasterCard" && amt > 0 && description.toLowerCase().includes("payment")) {
+      // Filter out credit card payment credits
+      if (rawAccountType.toLowerCase().includes("mastercard") && amt > 0 && description.toLowerCase().includes("payment")) {
+        continue;
+      }
+
+      // Filter out savings transfers if desired, or handle them
+      if (rawAccountType.toLowerCase().includes("savings") && description.toLowerCase().includes("transfer")) {
         continue;
       }
 
       const expenseAmount = Math.abs(amt);
+
+      // Determine account tag label
+      let accountTag = "Debit";
+      if (rawAccountType.toLowerCase().includes("mastercard") || rawAccountType.toLowerCase().includes("credit")) {
+        accountTag = "Credit (MasterCard)";
+      } else if (rawAccountType.toLowerCase().includes("saving")) {
+        accountTag = "Savings";
+      } else if (rawAccountType.toLowerCase().includes("chequing") || rawAccountType.toLowerCase().includes("checking")) {
+        accountTag = "Chequing";
+      }
+
+      // Prepend account tag to title or store cleanly
+      const taggedTitle = `[${accountTag}] ${description}`;
+
+      // Auto-categorize
       let assignedCategory = "Other";
       const dLower = description.toLowerCase();
       if (dLower.includes("uber") || dLower.includes("presto") || dLower.includes("transit") || dLower.includes("lyft") || dLower.includes("airline")) {
@@ -434,7 +456,7 @@ export default function App() {
       }
 
       rows.push({
-        title: description,
+        title: taggedTitle,
         amount: expenseAmount,
         category: assignedCategory,
         date: formattedDate,
@@ -446,7 +468,7 @@ export default function App() {
       for (const r of rows) {
         await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency);
       }
-      setImportMsg(`Imported and categorized ${rows.length} transactions.`);
+      setImportMsg(`Successfully imported and filtered ${rows.length} transactions (account numbers excluded).`);
     } else {
       setImportMsg("No valid transactions found in CSV.");
     }
@@ -845,7 +867,7 @@ export default function App() {
                 <div className="ledger-toolbar">
                   <div className="search-box">
                     <Search size={15} />
-                    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search expenses..." />
+                    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search expenses or account (e.g. Credit, Chequing)..." />
                   </div>
                   <select value={filter} onChange={(e) => setFilter(e.target.value)}>
                     <option>All</option>
