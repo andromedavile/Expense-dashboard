@@ -400,16 +400,6 @@ export default function App() {
       const amt = Number(amountStr);
       if (isNaN(amt) || amt === 0) continue;
 
-      // Filter out credit card payment credits
-      if (rawAccountType.toLowerCase().includes("mastercard") && amt > 0 && description.toLowerCase().includes("payment")) {
-        continue;
-      }
-
-      // Filter out savings transfers if desired, or handle them
-      if (rawAccountType.toLowerCase().includes("savings") && description.toLowerCase().includes("transfer")) {
-        continue;
-      }
-
       const expenseAmount = Math.abs(amt);
 
       // Determine account tag label
@@ -468,7 +458,7 @@ export default function App() {
       for (const r of rows) {
         await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency);
       }
-      setImportMsg(`Successfully imported and filtered ${rows.length} transactions (account numbers excluded).`);
+      setImportMsg(`Successfully imported all ${rows.length} transactions (account numbers excluded).`);
     } else {
       setImportMsg("No valid transactions found in CSV.");
     }
