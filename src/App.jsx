@@ -3619,7 +3619,7 @@ export default function App() {
                       {r.date}
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      <div style={{ fontWeight: 600, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                         {r.title}
                       </div>
                       {(r.matchedFixedTitle || r.isDuplicate || r.autoDetected || r.userEdited || r.category === "Other") && (
@@ -3638,7 +3638,7 @@ export default function App() {
                           {r.matchedFixedTitle
                             ? `Matches fixed expense: ${r.matchedFixedTitle} (will mark Paid)`
                             : r.isDuplicate
-                              ? "Possible duplicate"
+                              ? "Already in ledger (unchecked to avoid duplicate)"
                               : r.userEdited
                                 ? "Saved rule for future imports"
                                 : r.matchSource === "learned"
@@ -3660,7 +3660,7 @@ export default function App() {
                         <option key={c}>{c}</option>
                       ))}
                     </select>
-                    <strong className="num" style={{ textAlign: "right" }}>
+                    <strong className="num" style={{ textAlign: "right", color: "var(--ink)" }}>
                       {currencySymbol}
                       {r.amount.toFixed(2)}
                     </strong>
@@ -3668,22 +3668,57 @@ export default function App() {
                 ))}
               </div>
 
-              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
-                <button type="button" className="ghost-btn" disabled={csvImporting} onClick={() => setCsvPreview(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={csvImporting || csvPreview.rows.filter((r) => r.selected).length === 0}
-                  onClick={commitCsvImport}
-                >
-                  <Upload size={15} />
-                  <span>
-                    {csvImporting
-                      ? "Importing..."
-                      : `Import ${csvPreview.rows.filter((r) => r.selected).length} Expenses`}
-                  </span>
-                </button>
+              <div style={{ display: "flex", gap: 10, justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", marginTop: 16 }}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {csvPreview.rows.some((r) => !r.selected) ? (
+                    <button
+                      type="button"
+                      className="ghost-btn"
+                      disabled={csvImporting}
+                      style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
+                      onClick={() =>
+                        setCsvPreview((prev) =>
+                          prev ? { ...prev, rows: prev.rows.map((r) => ({ ...r, selected: true })) } : null
+                        )
+                      }
+                    >
+                      Select all ({csvPreview.rows.length})
+                    </button>
+                  ) : (
+                    csvPreview.rows.some((r) => r.isDuplicate) && (
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        disabled={csvImporting}
+                        style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
+                        onClick={() =>
+                          setCsvPreview((prev) =>
+                            prev ? { ...prev, rows: prev.rows.map((r) => ({ ...r, selected: !r.isDuplicate })) } : null
+                          )
+                        }
+                      >
+                        Uncheck duplicates
+                      </button>
+                    )
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button type="button" className="ghost-btn" disabled={csvImporting} onClick={() => setCsvPreview(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={csvImporting || csvPreview.rows.filter((r) => r.selected).length === 0}
+                    onClick={commitCsvImport}
+                  >
+                    <Upload size={15} />
+                    <span>
+                      {csvImporting
+                        ? "Importing..."
+                        : `Import ${csvPreview.rows.filter((r) => r.selected).length} Expenses`}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
