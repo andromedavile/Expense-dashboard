@@ -19,7 +19,6 @@ import {
   Search,
   Trash2,
   Download,
-  Upload,
   AlertTriangle,
   Undo2,
   Moon,
@@ -43,12 +42,7 @@ import {
   MapPin,
   Sparkles,
 } from "lucide-react";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { classifyMerchantWithLexicon, normalizeMerchantKey, LEXICON_WORD_COUNT } from "./englishCategoryLexicon.js";
 import ThreeBackground from "./ThreeBackground.jsx";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const CATEGORIES = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
 const FREQUENCIES = ["One-time", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
@@ -300,137 +294,45 @@ function WeatherIcon({ weather, dark, size = 14 }) {
   return dark && weather.sunIntensity < 0.2 ? <Moon size={size} /> : <Sun size={size} />;
 }
 
-function readMerchantRules(userId) {
-  try {
-    const raw = localStorage.getItem(`cf_merchant_rules_${userId || "guest"}`);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+function formatLocalDateStr(d) {
+  const yr = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const dy = String(d.getDate()).padStart(2, "0");
+  return `${yr}-${mo}-${dy}`;
 }
 
-function writeMerchantRules(userId, rules) {
-  try {
-    localStorage.setItem(`cf_merchant_rules_${userId || "guest"}`, JSON.stringify(rules || {}));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+const CATEGORY_HINTS = [
+  {
+    category: "Food",
+    words: ["food", "grocer", "grocery", "groceries", "coffee", "cafe", "lunch", "dinner", "breakfast", "restaurant", "pizza", "burger", "sushi", "bakery", "supermarket", "tim hortons", "starbucks", "mcdonald", "uber eats", "doordash", "skip"],
+  },
+  {
+    category: "Housing",
+    words: ["rent", "lease", "mortgage", "condo", "apartment", "hydro", "electric", "electricity", "water", "utility", "utilities", "internet", "wifi", "fibre", "fiber", "enbridge", "rogers", "bell", "telus", "phone", "insurance", "furnish"],
+  },
+  {
+    category: "Transport",
+    words: ["transport", "transportation", "transit", "presto", "ttc", "subway", "bus", "train", "uber", "lyft", "taxi", "cab", "gas", "fuel", "petro", "shell", "esso", "parking", "flight", "airline", "toll", "car", "auto"],
+  },
+  {
+    category: "Entertainment",
+    words: ["entertain", "entertainment", "movie", "cinema", "netflix", "spotify", "disney", "hulu", "steam", "game", "gaming", "concert", "theatre", "theater", "ticket", "gym", "fitness", "club", "bar"],
+  },
+  {
+    category: "Shopping",
+    words: ["shop", "shopping", "amazon", "walmart", "costco", "target", "ikea", "clothing", "clothes", "shoes", "shirt", "jacket", "gift", "electronics", "apple", "best buy", "sephora", "pharmacy"],
+  },
+];
 
-function autoCategorizeExpense(title, rawCategory, learnedRules = {}) {
-  const cleanRaw = String(rawCategory || "").trim();
-  const exact = CATEGORIES.find((c) => c.toLowerCase() === cleanRaw.toLowerCase());
-  if (exact) return { category: exact, autoDetected: false, matchSource: "csv", matchedTerm: null };
-
-  const merchantKey = normalizeMerchantKey(title);
-  if (merchantKey && learnedRules && typeof learnedRules === "object") {
-    const learnedCat = learnedRules[merchantKey];
-    if (learnedCat && CATEGORIES.includes(learnedCat)) {
-      return { category: learnedCat, autoDetected: true, matchSource: "learned", matchedTerm: merchantKey };
+function suggestCategoryFromTitle(title) {
+  const lower = String(title || "").toLowerCase().trim();
+  if (!lower) return null;
+  for (const group of CATEGORY_HINTS) {
+    if (group.words.some((w) => lower.includes(w))) {
+      return group.category;
     }
   }
-
-  const rawLower = cleanRaw.toLowerCase();
-  if (rawLower.includes("grocer") || rawLower.includes("dining") || rawLower.includes("restaurant") || rawLower.includes("food")) {
-    return { category: "Food", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
-  }
-  if (rawLower.includes("travel") || rawLower.includes("auto") || rawLower.includes("gas") || rawLower.includes("transit") || rawLower.includes("transport")) {
-    return { category: "Transport", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
-  }
-  if (rawLower.includes("home") || rawLower.includes("util") || rawLower.includes("bill") || rawLower.includes("rent")) {
-    return { category: "Housing", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
-  }
-  if (rawLower.includes("entertain") || rawLower.includes("stream") || rawLower.includes("media")) {
-    return { category: "Entertainment", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
-  }
-  if (rawLower.includes("shop") || rawLower.includes("retail") || rawLower.includes("merch")) {
-    return { category: "Shopping", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
-  }
-
-  const lex = classifyMerchantWithLexicon(title);
-  if (lex.category !== "Other") {
-    return {
-      category: lex.category,
-      autoDetected: true,
-      matchSource: "keyword",
-      matchedTerm: lex.matchedTerm,
-    };
-  }
-  return { category: "Other", autoDetected: false, matchSource: "none", matchedTerm: null };
-}
-
-function normalizeDateString(raw, fallbackDate) {
-  const s = String(raw || "").trim();
-  if (!s) return fallbackDate;
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const slashIso = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
-  if (slashIso) {
-    return `${slashIso[1]}-${slashIso[2].padStart(2, "0")}-${slashIso[3].padStart(2, "0")}`;
-  }
-  const mdy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
-  if (mdy) {
-    let p1 = Number(mdy[1]);
-    let p2 = Number(mdy[2]);
-    const yr = mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3];
-    if (p1 > 12 && p2 <= 12) {
-      const tmp = p1;
-      p1 = p2;
-      p2 = tmp;
-    }
-    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
-      return `${yr}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`;
-    }
-  }
-  const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
-  return fallbackDate;
-}
-
-function parseAmountValue(raw) {
-  if (raw === undefined || raw === null) return NaN;
-  let s = String(raw).trim();
-  if (!s) return NaN;
-  const parenNeg = /^\(.*\)$/.test(s);
-  s = s.replace(/[(),$€£¥\s]/g, "").replace(/C\$/gi, "");
-  const n = Number(s);
-  if (!Number.isFinite(n)) return NaN;
-  return parenNeg ? -Math.abs(n) : n;
-}
-
-function parseCSVMatrix(text) {
-  const rows = [];
-  let row = [];
-  let cell = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '"') {
-      if (inQuotes && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === "," && !inQuotes) {
-      row.push(cell.trim());
-      cell = "";
-    } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell.trim());
-      if (row.some((c) => c !== "")) rows.push(row);
-      row = [];
-      cell = "";
-    } else {
-      cell += ch;
-    }
-  }
-  row.push(cell.trim());
-  if (row.some((c) => c !== "")) rows.push(row);
-  return rows;
+  return null;
 }
 
 const FIXED_STOP_WORDS = new Set([
@@ -504,498 +406,8 @@ function findMatchingExpenseForFixed(fixedTitle, expenseList) {
   return expenseList.find((e) => titleMatchesFixedExpense(e?.title, fixedTitle)) || null;
 }
 
-function inferFixedExpenseCategory(fixedTitle, learnedRules = {}) {
-  const { category } = autoCategorizeExpense(fixedTitle, "", learnedRules);
-  if (category !== "Other") return category;
-  return "Housing";
-}
-
-function parseBankCSV(text, existingExpenses, fallbackDate, fileName, fixedItems = [], learnedRules = {}) {
-  const matrix = parseCSVMatrix(text);
-  if (matrix.length === 0) return { fileName, sourceType: "csv", rows: [], skippedCredits: 0 };
-
-  const header = matrix[0].map((h) => h.toLowerCase());
-  const isRbcBankFormat =
-    header.length >= 7 &&
-    (header.some((h) => h.includes("account type")) ||
-      header.some((h) => h.includes("transaction date")) ||
-      header.some((h) => h.includes("cad$") || h.includes("usd$")));
-
-  const looksLikeHeader =
-    isRbcBankFormat ||
-    header.some((h) =>
-      /^(title|description|desc|memo|payee|merchant|name|amount|debit|credit|date|posted|category|frequency|cad\$)/.test(h)
-    );
-  const dataRows = looksLikeHeader ? matrix.slice(1) : matrix;
-
-  let colTitle = 0;
-  let colAmount = 1;
-  let colCategory = 2;
-  let colDate = 3;
-  let colFreq = 4;
-  let colDebit = -1;
-  let colCredit = -1;
-
-  if (looksLikeHeader && !isRbcBankFormat) {
-    const findIdx = (patterns) => header.findIndex((h) => patterns.some((p) => h.includes(p)));
-    const foundDesc = findIdx(["description", "merchant", "payee", "title", "memo", "name", "details"]);
-    const foundAmt = findIdx(["amount", "total", "value", "cad$"]);
-    const foundDebit = findIdx(["debit", "withdrawal", "outflow"]);
-    const foundCredit = findIdx(["credit", "deposit", "inflow"]);
-    const foundCat = findIdx(["category", "type", "group"]);
-    const foundDate = findIdx(["date", "posted", "trans"]);
-    const foundFreq = findIdx(["freq", "recurr"]);
-
-    if (foundDesc >= 0) colTitle = foundDesc;
-    if (foundAmt >= 0) colAmount = foundAmt;
-    if (foundDebit >= 0) colDebit = foundDebit;
-    if (foundCredit >= 0) colCredit = foundCredit;
-    colCategory = foundCat;
-    colDate = foundDate >= 0 ? foundDate : colAmount === 1 ? -1 : 0;
-    colFreq = foundFreq;
-  }
-
-  const existingKeys = new Set(
-    existingExpenses.map((e) => `${(e.title || "").trim().toLowerCase()}|${Number(e.amount || 0).toFixed(2)}|${e.date}`)
-  );
-
-  const parsed = [];
-  let skippedCredits = 0;
-
-  dataRows.forEach((cols, idx) => {
-    if (isRbcBankFormat || (cols.length >= 7 && !looksLikeHeader)) {
-      const rawAccountType = (cols[0] || "").trim();
-      const dateStr = (cols[2] || "").trim();
-      const description = (cols[4] || "").trim() || "Transaction";
-      const amt = parseAmountValue(cols[6]);
-
-      if (!Number.isFinite(amt) || amt === 0) return;
-      const acctLower = rawAccountType.toLowerCase();
-      const descLower = description.toLowerCase();
-      if (amt > 0) {
-        skippedCredits++;
-        return;
-      }
-      if (acctLower.includes("saving") && descLower.includes("transfer")) {
-        skippedCredits++;
-        return;
-      }
-
-      let accountTag = "Debit";
-      if (acctLower.includes("mastercard") || acctLower.includes("credit")) accountTag = "Credit (MasterCard)";
-      else if (acctLower.includes("saving")) accountTag = "Savings";
-      else if (acctLower.includes("chequing") || acctLower.includes("checking")) accountTag = "Chequing";
-
-      const taggedTitle = `[${accountTag}] ${description}`;
-      const cleanAmt = Number(Math.abs(amt).toFixed(2));
-      const formattedDate = normalizeDateString(dateStr, fallbackDate);
-      const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(description, "", learnedRules);
-      const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(taggedTitle, b.title));
-      const dupKey = `${taggedTitle.toLowerCase()}|${cleanAmt.toFixed(2)}|${formattedDate}`;
-      const isDuplicate = existingKeys.has(dupKey);
-
-      parsed.push({
-        key: `${idx}-${formattedDate}-${cleanAmt}`,
-        title: taggedTitle,
-        merchantKey: normalizeMerchantKey(taggedTitle),
-        amount: cleanAmt,
-        category: detectedCat,
-        autoDetected,
-        matchSource,
-        matchedTerm,
-        userEdited: false,
-        matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
-        date: formattedDate,
-        frequency: matchedFixed ? "Monthly" : "One-time",
-        isDuplicate,
-        selected: !isDuplicate,
-      });
-      return;
-    }
-
-    const rawTitle = cols[colTitle] || cols.find((c, i) => i !== colAmount && i !== colDate && Number.isNaN(parseAmountValue(c))) || "Bank Entry";
-    let amt = NaN;
-    if (colDebit >= 0 || colCredit >= 0) {
-      const debitVal = colDebit >= 0 ? parseAmountValue(cols[colDebit]) : NaN;
-      const creditVal = colCredit >= 0 ? parseAmountValue(cols[colCredit]) : NaN;
-      if (Number.isFinite(debitVal) && Math.abs(debitVal) > 0) {
-        amt = Math.abs(debitVal);
-      } else if (Number.isFinite(creditVal) && creditVal > 0) {
-        skippedCredits++;
-        return;
-      }
-    } else {
-      const rawVal = parseAmountValue(cols[colAmount]);
-      if (Number.isFinite(rawVal)) {
-        amt = Math.abs(rawVal);
-      }
-    }
-
-    if (!Number.isFinite(amt) || amt <= 0) return;
-
-    const cleanAmt = Number(amt.toFixed(2));
-    const dateVal = colDate >= 0 ? normalizeDateString(cols[colDate], fallbackDate) : fallbackDate;
-    const rawCat = colCategory >= 0 ? cols[colCategory] : "";
-    const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(rawTitle, rawCat, learnedRules);
-    const freqRaw = colFreq >= 0 ? cols[colFreq] : "";
-    const cleanFreq = FREQUENCIES.find((f) => f.toLowerCase() === String(freqRaw || "").toLowerCase()) || "One-time";
-    const cleanTitle = rawTitle.replace(/^"|"$/g, "").trim() || "Bank Entry";
-    const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(cleanTitle, b.title));
-
-    const dupKey = `${cleanTitle.toLowerCase()}|${cleanAmt.toFixed(2)}|${dateVal}`;
-    const isDuplicate = existingKeys.has(dupKey);
-
-    parsed.push({
-      key: `${idx}-${dateVal}-${cleanAmt}`,
-      title: cleanTitle,
-      merchantKey: normalizeMerchantKey(cleanTitle),
-      amount: cleanAmt,
-      category: detectedCat,
-      autoDetected,
-      matchSource,
-      matchedTerm,
-      userEdited: false,
-      matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
-      date: dateVal,
-      frequency: matchedFixed && cleanFreq === "One-time" ? "Monthly" : cleanFreq,
-      isDuplicate,
-      selected: !isDuplicate,
-    });
-  });
-
-  return { fileName, sourceType: "csv", rows: parsed, skippedCredits };
-}
-
-const PDF_MONTH_MAP = {
-  jan: 1, january: 1,
-  feb: 2, february: 2,
-  mar: 3, march: 3,
-  apr: 4, april: 4,
-  may: 5,
-  jun: 6, june: 6,
-  jul: 7, july: 7,
-  aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9,
-  oct: 10, october: 10,
-  nov: 11, november: 11,
-  dec: 12, december: 12,
-};
-
-function parsePdfDateLead(lineText, defaultYear) {
-  const s = String(lineText || "").trim();
-  if (!s) return null;
-
-  // YYYY-MM-DD or YYYY/MM/DD
-  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(.*))?$/);
-  if (m) {
-    const mo = Number(m[2]);
-    const dy = Number(m[3]);
-    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-      return {
-        date: `${m[1]}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
-        rest: (m[4] || "").trim(),
-      };
-    }
-  }
-
-  // MM/DD/YYYY or DD/MM/YYYY
-  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})(?:\s+(.*))?$/);
-  if (m) {
-    let p1 = Number(m[1]);
-    let p2 = Number(m[2]);
-    const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
-    if (p1 > 12 && p2 <= 12) {
-      const tmp = p1;
-      p1 = p2;
-      p2 = tmp;
-    }
-    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
-      return {
-        date: `${yr}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`,
-        rest: (m[4] || "").trim(),
-      };
-    }
-  }
-
-  // "Jan 15" / "Jan 15, 2026" / "JAN 05"
-  m = s.match(/^([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+(.*))?$/);
-  if (m && PDF_MONTH_MAP[m[1].toLowerCase()]) {
-    const mo = PDF_MONTH_MAP[m[1].toLowerCase()];
-    const dy = Number(m[2]);
-    const yr = m[3] || String(defaultYear);
-    if (dy >= 1 && dy <= 31) {
-      return {
-        date: `${yr}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
-        rest: (m[4] || "").trim(),
-      };
-    }
-  }
-
-  // "15 Jan" / "15-Jan-2026" / "15JAN"
-  m = s.match(/^(\d{1,2})[\s-]?([A-Za-z]{3,9})(?:[\s-,]+(\d{2,4}))?(?:\s+(.*))?$/);
-  if (m && PDF_MONTH_MAP[m[2].toLowerCase()]) {
-    const mo = PDF_MONTH_MAP[m[2].toLowerCase()];
-    const dy = Number(m[1]);
-    let yr = m[3] ? (m[3].length === 2 ? `20${m[3]}` : m[3]) : String(defaultYear);
-    if (dy >= 1 && dy <= 31) {
-      return {
-        date: `${yr}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
-        rest: (m[4] || "").trim(),
-      };
-    }
-  }
-
-  // "01/15" or "01-15" (MM/DD without year)
-  m = s.match(/^(\d{1,2})[-/](\d{1,2})(?:\s+(.*))?$/);
-  if (m) {
-    let p1 = Number(m[1]);
-    let p2 = Number(m[2]);
-    if (p1 > 12 && p2 <= 12) {
-      const tmp = p1;
-      p1 = p2;
-      p2 = tmp;
-    }
-    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
-      return {
-        date: `${defaultYear}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`,
-        rest: (m[3] || "").trim(),
-      };
-    }
-  }
-
-  return null;
-}
-
-const PDF_SKIP_LINE_RE =
-  /\b(opening balance|previous balance|beginning balance|closing balance|ending balance|new balance|minimum payment|credit limit|available credit|total withdrawals|total deposits|total purchases|total payments|total debits|total credits|statement summary|account summary|continued on next page|page \d+ of \d+)\b/i;
-
-const PDF_CREDIT_DESC_RE =
-  /\b(payment\s*[-–]?\s*thank you|paiement\s*[-–]?\s*merci|direct deposit|payroll|salary|e-?transfer received|etransfer received|refund|cashback|interest earned|credit memo|rebate|deposit\b)\b/i;
-
-const PDF_AMOUNT_TOKEN_RE = /(-|\+)?\s*(?:C\$|US\$|\$|€|£)?\s*\(?\d{1,3}(?:,\d{3})*\.\d{2}\)?(?:\s*(?:CR|DR|-))?/gi;
-
-async function parseBankPDF(arrayBuffer, existingExpenses, fallbackDate, fileName, fixedItems = [], learnedRules = {}) {
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-  const pdf = await loadingTask.promise;
-
-  let totalTextLen = 0;
-  let detectedYear = Number((fallbackDate || "").slice(0, 4)) || new Date().getFullYear();
-  const pageRowGroups = [];
-
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const tc = await page.getTextContent();
-    const rowBuckets = [];
-
-    for (const item of tc.items || []) {
-      const str = String(item.str || "").trim();
-      if (!str) continue;
-      totalTextLen += str.length;
-      const x = Array.isArray(item.transform) ? item.transform[4] : 0;
-      const y = Array.isArray(item.transform) ? item.transform[5] : 0;
-      const width = Number(item.width || 0);
-
-      // Detect statement year from header text
-      const yrMatch = str.match(/\b(20\d{2})\b/);
-      if (yrMatch) {
-        const yNum = Number(yrMatch[1]);
-        if (yNum >= 2015 && yNum <= 2035) detectedYear = yNum;
-      }
-
-      let bucket = rowBuckets.find((b) => Math.abs(b.y - y) <= 3.2);
-      if (!bucket) {
-        bucket = { y, items: [] };
-        rowBuckets.push(bucket);
-      }
-      bucket.items.push({ str, x, y, width });
-    }
-
-    rowBuckets.sort((a, b) => b.y - a.y);
-    rowBuckets.forEach((b) => b.items.sort((a, bItem) => a.x - bItem.x));
-    pageRowGroups.push(rowBuckets);
-  }
-
-  if (totalTextLen < 25) {
-    throw new Error(
-      "This PDF has no selectable text (it looks like a scanned image). Please download a digital PDF or CSV statement from your bank."
-    );
-  }
-
-  const existingKeys = new Set(
-    existingExpenses.map((e) => `${(e.title || "").trim().toLowerCase()}|${Number(e.amount || 0).toFixed(2)}|${e.date}`)
-  );
-
-  const parsed = [];
-  let skippedCredits = 0;
-
-  pageRowGroups.forEach((rows, pageIdx) => {
-    let colDebitX = null;
-    let colCreditX = null;
-    let colBalanceX = null;
-    let colDescX = null;
-    let prevRowRef = null;
-
-    rows.forEach((row, rowIdx) => {
-      const lineText = row.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
-      if (!lineText) return;
-
-      // Detect table header column X coordinates on this page
-      const lowerLine = lineText.toLowerCase();
-      if (
-        (lowerLine.includes("date") || lowerLine.includes("posted")) &&
-        (lowerLine.includes("description") || lowerLine.includes("details") || lowerLine.includes("particulars") || lowerLine.includes("transaction"))
-      ) {
-        row.items.forEach((it) => {
-          const t = it.str.toLowerCase();
-          if (t.includes("description") || t.includes("details") || t.includes("particulars")) colDescX = it.x;
-          else if (t.includes("withdraw") || t.includes("debit") || t.includes("charge") || t.includes("outflow")) colDebitX = it.x;
-          else if (t.includes("deposit") || t.includes("credit") || t.includes("inflow")) colCreditX = it.x;
-          else if (t.includes("balance")) colBalanceX = it.x;
-        });
-        prevRowRef = null;
-        return;
-      }
-
-      if (PDF_SKIP_LINE_RE.test(lineText)) {
-        prevRowRef = null;
-        return;
-      }
-
-      const dateLead = parsePdfDateLead(lineText, detectedYear);
-      if (!dateLead) {
-        // Multi-line continuation text directly under a dated transaction
-        const hasMoney = /\d+\.\d{2}/.test(lineText);
-        if (
-          prevRowRef &&
-          !hasMoney &&
-          lineText.length >= 3 &&
-          lineText.length <= 72 &&
-          !/^(page\s+\d+|statement|account\s+number|branch)/i.test(lineText)
-        ) {
-          const leftItemX = row.items[0]?.x ?? 0;
-          if (colDescX === null || leftItemX >= colDescX - 35) {
-            const combined = `${prevRowRef.title} ${lineText}`.replace(/\s+/g, " ").trim();
-            prevRowRef.title = combined;
-            prevRowRef.merchantKey = normalizeMerchantKey(combined);
-            const recat = autoCategorizeExpense(combined, "", learnedRules);
-            prevRowRef.category = recat.category;
-            prevRowRef.autoDetected = recat.autoDetected;
-            prevRowRef.matchSource = recat.matchSource;
-            prevRowRef.matchedTerm = recat.matchedTerm;
-            const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(combined, b.title));
-            prevRowRef.matchedFixedTitle = matchedFixed ? matchedFixed.title : null;
-            prevRowRef.frequency = matchedFixed ? "Monthly" : "One-time";
-            const dupKey = `${combined.toLowerCase()}|${prevRowRef.amount.toFixed(2)}|${prevRowRef.date}`;
-            prevRowRef.isDuplicate = existingKeys.has(dupKey);
-            prevRowRef.selected = !prevRowRef.isDuplicate;
-          }
-        }
-        return;
-      }
-
-      // Extract amount tokens with their approximate X coordinate from row.items
-      const amtTokens = [];
-      row.items.forEach((it) => {
-        const matches = [...it.str.matchAll(PDF_AMOUNT_TOKEN_RE)];
-        matches.forEach((m) => {
-          const rawTok = m[0].trim();
-          const num = Math.abs(parseAmountValue(rawTok.replace(/\b(CR|DR)\b/gi, "")));
-          if (Number.isFinite(num) && num > 0 && num < 1000000) {
-            amtTokens.push({
-              raw: rawTok,
-              val: num,
-              x: it.x + (m.index || 0) * 4,
-              isCreditMark: /\bCR\b/i.test(rawTok),
-              isExplicitNeg: rawTok.startsWith("-") || rawTok.endsWith("-") || /^\(.*\)$/.test(rawTok),
-            });
-          }
-        });
-      });
-
-      if (amtTokens.length === 0) {
-        prevRowRef = null;
-        return;
-      }
-
-      // Identify transaction amount vs running balance vs credit
-      let txToken = null;
-      let isCreditRow = false;
-
-      if (colDebitX !== null || colCreditX !== null) {
-        // Column-aligned extraction
-        const nonBalance = amtTokens.filter((tok) => {
-          if (colBalanceX === null) return true;
-          const distBal = Math.abs(tok.x - colBalanceX);
-          const distDeb = colDebitX !== null ? Math.abs(tok.x - colDebitX) : Infinity;
-          const distCred = colCreditX !== null ? Math.abs(tok.x - colCreditX) : Infinity;
-          return distDeb < distBal || distCred < distBal;
-        });
-
-        const candidate = nonBalance.length > 0 ? nonBalance[0] : amtTokens.length >= 2 ? amtTokens[amtTokens.length - 2] : amtTokens[0];
-        if (colCreditX !== null && colDebitX !== null) {
-          const distDeb = Math.abs(candidate.x - colDebitX);
-          const distCred = Math.abs(candidate.x - colCreditX);
-          if (distCred + 12 < distDeb) {
-            isCreditRow = true;
-          }
-        }
-        txToken = candidate;
-      } else {
-        // Heuristic: if >= 2 trailing numeric columns exist on the line, rightmost is running balance
-        txToken = amtTokens.length >= 2 ? amtTokens[amtTokens.length - 2] : amtTokens[0];
-      }
-
-      // Strip leading second posted date if statement prints two dates (e.g. "Jan 15  Jan 16  STARBUCKS  6.45")
-      let descSource = dateLead.rest;
-      const secondDate = parsePdfDateLead(descSource, detectedYear);
-      if (secondDate && secondDate.rest) {
-        descSource = secondDate.rest;
-      }
-
-      const cleanDesc = descSource
-        .replace(PDF_AMOUNT_TOKEN_RE, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      if (!cleanDesc || cleanDesc.length < 2) {
-        prevRowRef = null;
-        return;
-      }
-
-      if (isCreditRow || txToken.isCreditMark || PDF_CREDIT_DESC_RE.test(cleanDesc)) {
-        skippedCredits++;
-        prevRowRef = null;
-        return;
-      }
-
-      const cleanAmt = Number(txToken.val.toFixed(2));
-      const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(cleanDesc, "", learnedRules);
-      const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(cleanDesc, b.title));
-      const dupKey = `${cleanDesc.toLowerCase()}|${cleanAmt.toFixed(2)}|${dateLead.date}`;
-      const isDuplicate = existingKeys.has(dupKey);
-
-      const entry = {
-        key: `pdf-${pageIdx}-${rowIdx}-${dateLead.date}-${cleanAmt}`,
-        title: cleanDesc,
-        merchantKey: normalizeMerchantKey(cleanDesc),
-        amount: cleanAmt,
-        category: detectedCat,
-        autoDetected,
-        matchSource,
-        matchedTerm,
-        userEdited: false,
-        matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
-        date: dateLead.date,
-        frequency: matchedFixed ? "Monthly" : "One-time",
-        isDuplicate,
-        selected: !isDuplicate,
-      };
-      parsed.push(entry);
-      prevRowRef = entry;
-    });
-  });
-
-  return { fileName, sourceType: "pdf", rows: parsed, skippedCredits };
+function inferFixedExpenseCategory(fixedTitle) {
+  return suggestCategoryFromTitle(fixedTitle) || "Housing";
 }
 
 function formatShortMonth(ym) {
@@ -1103,7 +515,7 @@ function readStoredUser() {
 export default function App() {
   // Clock & Auth State
   const [nowTs, setNowTs] = useState(() => Date.now());
-  const todayStr = useMemo(() => new Date(nowTs).toISOString().slice(0, 10), [nowTs]);
+  const todayStr = useMemo(() => formatLocalDateStr(new Date(nowTs)), [nowTs]);
   const currentMonthStr = todayStr.slice(0, 7);
   const currentDayNum = useMemo(() => new Date(nowTs).getDate(), [nowTs]);
 
@@ -1122,9 +534,14 @@ export default function App() {
   const [currency, setCurrency] = useState(() => localStorage.getItem("app_currency") || "CAD");
   const currencySymbol = CURRENCIES.find((c) => c.code === currency)?.symbol || "C$";
   const [showCurrencyDropdown, setShowCurrencyDropdown] = useState(false);
+  const currencyDropdownRef = useRef(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   const [coords, setCoords] = useState(() => readStoredCoords());
+  const coordsRef = useRef(coords);
+  useEffect(() => {
+    coordsRef.current = coords;
+  }, [coords]);
   const [locationName, setLocationName] = useState(() => localStorage.getItem("user_location_name") || "");
   const [liveWeather, setLiveWeather] = useState(DEFAULT_LIVE_WEATHER);
   const [weatherMode, setWeatherMode] = useState(() => localStorage.getItem("weather_mode") || "live");
@@ -1219,7 +636,7 @@ export default function App() {
       }
     }
 
-    loadLocationAndWeather(coords);
+    loadLocationAndWeather(coordsRef.current);
     if (typeof navigator !== "undefined" && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -1233,14 +650,13 @@ export default function App() {
     }
 
     const weatherPoll = setInterval(() => {
-      if (coords) loadLocationAndWeather(coords);
+      if (coordsRef.current) loadLocationAndWeather(coordsRef.current);
     }, 600000);
 
     return () => {
       cancelled = true;
       clearInterval(weatherPoll);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleTheme = () => {
@@ -1283,7 +699,7 @@ export default function App() {
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState("Food");
   const [quickCatTouched, setQuickCatTouched] = useState(false);
-  const [quickAutoSource, setQuickAutoSource] = useState("");
+  const [quickAutoSuggested, setQuickAutoSuggested] = useState(false);
   const [quickFreq, setQuickFreq] = useState("One-time");
 
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1291,13 +707,9 @@ export default function App() {
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("Food");
   const [modalCatTouched, setModalCatTouched] = useState(false);
-  const [modalAutoSource, setModalAutoSource] = useState("");
+  const [modalAutoSuggested, setModalAutoSuggested] = useState(false);
   const [date, setDate] = useState(todayStr);
   const [frequency, setFrequency] = useState("One-time");
-
-  // Learned Merchant Category Rules (100% Free Browser Memory)
-  const [merchantRules, setMerchantRules] = useState(() => readMerchantRules(readStoredUser()?.id));
-  const [showLearnedRules, setShowLearnedRules] = useState(false);
 
   // Inline Edit
   const [editingId, setEditingId] = useState(null);
@@ -1313,12 +725,9 @@ export default function App() {
   const [fixedDue, setFixedDue] = useState(todayStr);
   const fixedAmountRef = useRef(null);
 
-  // Month-End Wrapped & Smart Statement Import Preview (CSV & PDF)
+  // Month-End Wrapped
   const [showWrappedModal, setShowWrappedModal] = useState(false);
   const [wrappedMonth, setWrappedMonth] = useState(currentMonthStr);
-  const [csvPreview, setCsvPreview] = useState(null);
-  const [csvImporting, setCsvImporting] = useState(false);
-  const [statementReading, setStatementReading] = useState(false);
 
   // Notifications & Undo
   const [error, setError] = useState("");
@@ -1333,7 +742,6 @@ export default function App() {
     setBudgets(c.budgets && typeof c.budgets === "object" ? { ...DEFAULT_BUDGETS, ...c.budgets } : DEFAULT_BUDGETS);
     setMonthlyIncome(typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0);
     setSavingsGoal(typeof c.savingsGoal === "number" ? c.savingsGoal : 0);
-    setMerchantRules(readMerchantRules(userId));
   };
 
   // Sync remote Cloudflare D1 data
@@ -1409,15 +817,71 @@ export default function App() {
     writeCache(user.id, { expenses, bills: fixedExpenses, budgets, monthlyIncome, savingsGoal });
   }, [user, expenses, fixedExpenses, budgets, monthlyIncome, savingsGoal]);
 
-  // Debounced sync of monthlyIncome & savingsGoal to D1
+  // Cleanup pending timers on unmount
   const settingsSyncTimer = useRef(null);
+  useEffect(() => {
+    return () => {
+      clearTimeout(settingsSyncTimer.current);
+      clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  // Keyboard shortcuts (Escape closes open modals, dropdown, or inline edit)
+  useEffect(() => {
+    const onKeyDown = (ev) => {
+      if (ev.key !== "Escape") return;
+      if (showCurrencyDropdown) {
+        setShowCurrencyDropdown(false);
+        return;
+      }
+      if (showAddModal) {
+        setShowAddModal(false);
+        return;
+      }
+      if (showSettingsModal) {
+        setShowSettingsModal(false);
+        return;
+      }
+      if (showWrappedModal) {
+        setShowWrappedModal(false);
+        return;
+      }
+      if (editingId !== null) {
+        setEditingId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showCurrencyDropdown, showAddModal, showSettingsModal, showWrappedModal, editingId]);
+
+  // Close currency dropdown when clicking outside
+  useEffect(() => {
+    if (!showCurrencyDropdown) return;
+    const onPointerDown = (ev) => {
+      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(ev.target)) {
+        setShowCurrencyDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [showCurrencyDropdown]);
+
+  // Debounced sync of monthlyIncome & savingsGoal to D1
+  const handleUnauthorized = useCallback(() => {
+    localStorage.removeItem("cf_jwt");
+    localStorage.removeItem("cf_user");
+    setAuthToken(null);
+    setUser(null);
+    setAuthMsg("Session expired. Please sign in again.");
+  }, []);
+
   const syncSettingsRemote = useCallback(
     (incomeVal, goalVal) => {
       if (!authToken || !user || user.id === "guest") return;
       clearTimeout(settingsSyncTimer.current);
       settingsSyncTimer.current = setTimeout(async () => {
         try {
-          await fetch(`${API_URL}/settings`, {
+          const res = await fetch(`${API_URL}/settings`, {
             method: "PUT",
             headers: {
               "Content-Type": "application/json",
@@ -1425,12 +889,13 @@ export default function App() {
             },
             body: JSON.stringify({ monthly_income: incomeVal, savings_goal: goalVal, opening_balance: 0 }),
           });
+          if (res.status === 401) handleUnauthorized();
         } catch {
           // cached locally
         }
       }, 450);
     },
-    [authToken, user]
+    [authToken, user, handleUnauthorized]
   );
 
   // Auth Actions
@@ -1479,6 +944,8 @@ export default function App() {
   };
 
   const signOut = () => {
+    clearTimeout(settingsSyncTimer.current);
+    clearTimeout(undoTimerRef.current);
     localStorage.removeItem("cf_jwt");
     localStorage.removeItem("cf_user");
     setAuthToken(null);
@@ -1489,15 +956,26 @@ export default function App() {
     setMonthlyIncome(0);
     setSavingsGoal(0);
     setLastDeleted(null);
-    setMerchantRules({});
-    setShowLearnedRules(false);
+    setMonthFilter(currentMonthStr);
+    setCategoryFilter("All");
+    setTypeFilter("All");
+    setSearch("");
+    setEditingId(null);
     setError("");
     setStatusMsg("");
     setShowSettingsModal(false);
+    setShowAddModal(false);
+    setShowWrappedModal(false);
     setActiveTab("overview");
   };
 
-  // Auto-mark unpaid monthly fixed expenses as Paid when matching ledger or CSV titles arrive
+  const openAddModal = () => {
+    setDate(todayStr);
+    setError("");
+    setShowAddModal(true);
+  };
+
+  // Auto-mark unpaid monthly fixed expenses as Paid when matching ledger titles arrive
   const autoMarkMatchingFixedPaid = useCallback(
     async (addedTitles) => {
       if (!Array.isArray(addedTitles) || addedTitles.length === 0) return [];
@@ -1509,9 +987,10 @@ export default function App() {
       const matchedIds = new Set(matched.map((b) => b.id));
       setFixedExpenses((prev) => prev.map((b) => (matchedIds.has(b.id) ? { ...b, paid: true } : b)));
 
-      if (authToken && user?.id !== "guest") {
+      const persisted = matched.filter((b) => Number.isInteger(b.id) && b.id > 0);
+      if (authToken && user?.id !== "guest" && persisted.length > 0) {
         await Promise.allSettled(
-          matched.map((b) =>
+          persisted.map((b) =>
             fetch(`${API_URL}/bills/${b.id}`, {
               method: "PATCH",
               headers: {
@@ -1530,11 +1009,11 @@ export default function App() {
 
   // CRUD: Expenses
   const doAddExpense = async (cleanTitle, num, cat, d, freq, { skipAutoFixed = false } = {}) => {
-    const tempId = Date.now() + Math.random();
+    const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
     const newExp = { id: tempId, title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
     setExpenses((prev) => [newExp, ...prev]);
 
-    if (!skipAutoFixed) {
+    if (!skipAutoFixed && d?.startsWith(monthFilter === "All" ? currentMonthStr : monthFilter)) {
       const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
       if (matchedFixed.length > 0) {
         setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
@@ -1557,44 +1036,21 @@ export default function App() {
           frequency: freq || "One-time",
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.id) {
           setExpenses((prev) => prev.map((e) => (e.id === tempId ? { ...e, id: data.id } : e)));
         }
+      } else {
+        setError("Saved locally; cloud sync will retry later.");
       }
     } catch {
       setError("Saved locally; cloud sync will retry later.");
     }
-  };
-
-  const learnMerchantCategory = useCallback(
-    (rawTitle, cat) => {
-      const mKey = normalizeMerchantKey(rawTitle);
-      if (!mKey || !cat || !CATEGORIES.includes(cat) || cat === "Other") return;
-      setMerchantRules((prev) => {
-        if (prev[mKey] === cat) return prev;
-        const next = { ...prev, [mKey]: cat };
-        writeMerchantRules(user?.id, next);
-        return next;
-      });
-    },
-    [user]
-  );
-
-  const removeLearnedRule = (mKey) => {
-    setMerchantRules((prev) => {
-      const next = { ...prev };
-      delete next[mKey];
-      writeMerchantRules(user?.id, next);
-      return next;
-    });
-  };
-
-  const clearLearnedRules = () => {
-    setMerchantRules({});
-    writeMerchantRules(user?.id, {});
-    setStatusMsg("Cleared saved merchant categorization rules.");
   };
 
   const handleQuickAdd = (e) => {
@@ -1606,14 +1062,11 @@ export default function App() {
       return;
     }
     setError("");
-    if (quickCatTouched && quickTitle.trim()) {
-      learnMerchantCategory(cleanTitle, quickCategory);
-    }
     doAddExpense(cleanTitle, num, quickCategory, todayStr, quickFreq);
     setQuickAmount("");
     setQuickTitle("");
     setQuickCatTouched(false);
-    setQuickAutoSource("");
+    setQuickAutoSuggested(false);
   };
 
   const handleAddModalSubmit = (e) => {
@@ -1621,7 +1074,7 @@ export default function App() {
     const cleanTitle = title.trim();
     const num = Number(amount);
     if (!cleanTitle) {
-      setError("Add a title first.");
+      setError("Add a description first.");
       return;
     }
     if (!Number.isFinite(num) || num <= 0) {
@@ -1629,32 +1082,31 @@ export default function App() {
       return;
     }
     setError("");
-    if (modalCatTouched) {
-      learnMerchantCategory(cleanTitle, category);
-    }
-    doAddExpense(cleanTitle, num, category, date, frequency);
+    doAddExpense(cleanTitle, num, category, date || todayStr, frequency);
     setTitle("");
     setAmount("");
     setFrequency("One-time");
     setModalCatTouched(false);
-    setModalAutoSource("");
+    setModalAutoSuggested(false);
     setShowAddModal(false);
   };
 
   const deleteExpense = async (id) => {
     const found = expenses.find((e) => e.id === id);
     if (!found) return;
+    if (editingId === id) setEditingId(null);
     setExpenses((prev) => prev.filter((e) => e.id !== id));
     setLastDeleted(found);
     clearTimeout(undoTimerRef.current);
     undoTimerRef.current = setTimeout(() => setLastDeleted(null), 6500);
 
-    if (!authToken || user?.id === "guest") return;
+    if (!authToken || user?.id === "guest" || !Number.isInteger(id) || id <= 0) return;
     try {
-      await fetch(`${API_URL}/expenses/${id}`, {
+      const res = await fetch(`${API_URL}/expenses/${id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });
+      if (res.status === 401) handleUnauthorized();
     } catch {
       // already removed optimistically
     }
@@ -1662,9 +1114,10 @@ export default function App() {
 
   const undoDelete = () => {
     if (!lastDeleted) return;
-    clearTimeout(undoTimerRef.current);
-    doAddExpense(lastDeleted.title, lastDeleted.amount, lastDeleted.category, lastDeleted.date, lastDeleted.frequency);
+    const item = lastDeleted;
     setLastDeleted(null);
+    clearTimeout(undoTimerRef.current);
+    doAddExpense(item.title, item.amount, item.category, item.date, item.frequency);
   };
 
   const startEdit = (e) => {
@@ -1680,31 +1133,29 @@ export default function App() {
     const cleanTitle = editTitle.trim();
     const num = Number(editAmount);
     if (!cleanTitle || !Number.isFinite(num) || num <= 0) {
-      setError("Title and positive amount are required.");
+      setError("Description and positive amount are required.");
       return;
-    }
-    const existingRow = expenses.find((row) => row.id === id);
-    if (existingRow && existingRow.category !== editCategory && editCategory !== "Other") {
-      learnMerchantCategory(cleanTitle, editCategory);
     }
     setError("");
     setExpenses((prev) =>
       prev.map((row) =>
         row.id === id
-          ? { ...row, title: cleanTitle, amount: num, category: editCategory, date: editDate, frequency: editFreq }
+          ? { ...row, title: cleanTitle, amount: num, category: editCategory, date: editDate || todayStr, frequency: editFreq }
           : row
       )
     );
     setEditingId(null);
 
-    const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
-    if (matchedFixed.length > 0) {
-      setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
+    if (editDate?.startsWith(monthFilter === "All" ? currentMonthStr : monthFilter)) {
+      const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
+      if (matchedFixed.length > 0) {
+        setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
+      }
     }
 
-    if (!authToken || user?.id === "guest") return;
+    if (!authToken || user?.id === "guest" || !Number.isInteger(id) || id <= 0) return;
     try {
-      await fetch(`${API_URL}/expenses/${id}`, {
+      const res = await fetch(`${API_URL}/expenses/${id}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -1714,10 +1165,12 @@ export default function App() {
           title: cleanTitle,
           amount: num,
           category: editCategory,
-          date: editDate,
+          date: editDate || todayStr,
           frequency: editFreq,
         }),
       });
+      if (res.status === 401) handleUnauthorized();
+      else if (!res.ok) setError("Updated locally; cloud sync pending.");
     } catch {
       setError("Updated locally; cloud sync pending.");
     }
@@ -1729,7 +1182,7 @@ export default function App() {
     setBudgets((prev) => ({ ...prev, [cat]: val }));
     if (!authToken || user?.id === "guest") return;
     try {
-      await fetch(`${API_URL}/budgets`, {
+      const res = await fetch(`${API_URL}/budgets`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -1737,6 +1190,7 @@ export default function App() {
         },
         body: JSON.stringify({ category: cat, limit_amount: val }),
       });
+      if (res.status === 401) handleUnauthorized();
     } catch {
       // kept in cache
     }
@@ -1748,11 +1202,12 @@ export default function App() {
     const num = Number(fixedAmount);
     if (!clean || !Number.isFinite(num) || num <= 0) return;
 
-    const scopedExpenses = monthFilter === "All" ? expenses : expenses.filter((row) => row.date?.startsWith(monthFilter));
+    const targetYm = monthFilter === "All" ? currentMonthStr : monthFilter;
+    const scopedExpenses = expenses.filter((row) => row.date?.startsWith(targetYm));
     const existingMatch = findMatchingExpenseForFixed(clean, scopedExpenses);
     const initiallyPaid = Boolean(existingMatch);
-    const tempId = Date.now() + Math.random();
-    const nextItem = { id: tempId, title: clean, amount: num, dueDate: fixedDue, paid: initiallyPaid };
+    const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
+    const nextItem = { id: tempId, title: clean, amount: num, dueDate: fixedDue || todayStr, paid: initiallyPaid };
     setFixedExpenses((prev) => [...prev, nextItem].sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || "")));
     setFixedTitle("");
     setFixedAmount("");
@@ -1769,8 +1224,12 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ title: clean, amount: num, due_date: fixedDue, paid: initiallyPaid }),
+        body: JSON.stringify({ title: clean, amount: num, due_date: fixedDue || todayStr, paid: initiallyPaid }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.id) {
@@ -1785,9 +1244,9 @@ export default function App() {
   const toggleFixedPaid = async (item) => {
     const nextPaid = !item.paid;
     setFixedExpenses((prev) => prev.map((b) => (b.id === item.id ? { ...b, paid: nextPaid } : b)));
-    if (!authToken || user?.id === "guest") return;
+    if (!authToken || user?.id === "guest" || !Number.isInteger(item.id) || item.id <= 0) return;
     try {
-      await fetch(`${API_URL}/bills/${item.id}`, {
+      const res = await fetch(`${API_URL}/bills/${item.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -1795,6 +1254,7 @@ export default function App() {
         },
         body: JSON.stringify({ paid: nextPaid }),
       });
+      if (res.status === 401) handleUnauthorized();
     } catch {
       // cached
     }
@@ -1802,155 +1262,23 @@ export default function App() {
 
   const deleteFixedExpense = async (id) => {
     setFixedExpenses((prev) => prev.filter((b) => b.id !== id));
-    if (!authToken || user?.id === "guest") return;
+    if (!authToken || user?.id === "guest" || !Number.isInteger(id) || id <= 0) return;
     try {
-      await fetch(`${API_URL}/bills/${id}`, {
+      const res = await fetch(`${API_URL}/bills/${id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });
+      if (res.status === 401) handleUnauthorized();
     } catch {
       // cached
     }
   };
 
   const recordFixedAsExpense = async (item) => {
-    const inferredCat = inferFixedExpenseCategory(item.title, merchantRules);
+    const inferredCat = inferFixedExpenseCategory(item.title);
     await doAddExpense(item.title, Number(item.amount), inferredCat, todayStr, "Monthly", { skipAutoFixed: true });
     if (!item.paid) await toggleFixedPaid(item);
     setStatusMsg(`Logged "${item.title}" (${currencySymbol}${Number(item.amount).toFixed(2)}) into ${inferredCat}.`);
-  };
-
-  // Smart Bank Statement Import (CSV & PDF, 100% Free Client-Side) & Export
-  const importStatementFile = async (ev) => {
-    const file = ev.target.files && ev.target.files[0];
-    if (!file) return;
-    ev.target.value = "";
-    setError("");
-    setStatementReading(true);
-
-    try {
-      const lowerName = (file.name || "").toLowerCase();
-      const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
-      let parsed;
-      if (isPdf) {
-        const buffer = await file.arrayBuffer();
-        parsed = await parseBankPDF(buffer, expenses, todayStr, file.name, fixedExpenses, merchantRules);
-      } else {
-        const text = await file.text();
-        parsed = parseBankCSV(text, expenses, todayStr, file.name, fixedExpenses, merchantRules);
-      }
-
-      if (!parsed.rows || parsed.rows.length === 0) {
-        setError(
-          isPdf
-            ? "No recognizable transaction rows found in that PDF statement. Try exporting CSV from your bank if this layout uses an unsupported scan format."
-            : "No valid expense rows found in that CSV file."
-        );
-        return;
-      }
-      setShowSettingsModal(false);
-      setCsvPreview(parsed);
-    } catch (err) {
-      setError(err?.message || "Could not read that bank statement file.");
-    } finally {
-      setStatementReading(false);
-    }
-  };
-
-  const toggleCsvRow = (key) => {
-    setCsvPreview((prev) =>
-      prev
-        ? { ...prev, rows: prev.rows.map((r) => (r.key === key ? { ...r, selected: !r.selected } : r)) }
-        : null
-    );
-  };
-
-  const updateCsvRowCategory = (key, cat) => {
-    const targetRow = csvPreview?.rows?.find((r) => r.key === key);
-    const mKey = targetRow?.merchantKey || (targetRow ? normalizeMerchantKey(targetRow.title) : "");
-    if (mKey && cat !== "Other") {
-      learnMerchantCategory(targetRow.title, cat);
-    }
-    setCsvPreview((prev) =>
-      prev
-        ? {
-            ...prev,
-            rows: prev.rows.map((r) => {
-              if (r.key === key) {
-                return {
-                  ...r,
-                  category: cat,
-                  autoDetected: false,
-                  matchSource: "manual",
-                  userEdited: true,
-                };
-              }
-              if (mKey && r.merchantKey === mKey && !r.userEdited && cat !== "Other") {
-                return {
-                  ...r,
-                  category: cat,
-                  autoDetected: true,
-                  matchSource: "learned",
-                };
-              }
-              return r;
-            }),
-          }
-        : null
-    );
-  };
-
-  const commitCsvImport = async () => {
-    if (!csvPreview) return;
-    const toImport = csvPreview.rows.filter((r) => r.selected);
-    if (toImport.length === 0) {
-      setCsvPreview(null);
-      return;
-    }
-    setCsvImporting(true);
-    try {
-      const nextRules = { ...merchantRules };
-      let rulesAdded = 0;
-
-      for (const r of toImport) {
-        if (r.userEdited && r.merchantKey && r.category !== "Other") {
-          if (nextRules[r.merchantKey] !== r.category) {
-            nextRules[r.merchantKey] = r.category;
-            rulesAdded++;
-          }
-        }
-        await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency, { skipAutoFixed: true });
-      }
-      if (rulesAdded > 0) {
-        setMerchantRules(nextRules);
-        writeMerchantRules(user?.id, nextRules);
-      }
-
-      const matchedFixed = await autoMarkMatchingFixedPaid(toImport.map((r) => r.title));
-      const matchedSuffix =
-        matchedFixed.length > 0
-          ? ` · Auto-marked paid: ${matchedFixed.map((b) => b.title).join(", ")}`
-          : "";
-      const ruleSuffix = rulesAdded > 0 ? ` · Remembered ${rulesAdded} merchant rule${rulesAdded === 1 ? "" : "s"}` : "";
-      setStatusMsg(`Imported ${toImport.length} transactions from ${csvPreview.fileName}${matchedSuffix}${ruleSuffix}.`);
-      setCsvPreview(null);
-    } finally {
-      setCsvImporting(false);
-    }
-  };
-
-  const exportCSV = () => {
-    const header = "Title,Amount,Category,Date,Frequency\n";
-    const rows = expenses
-      .map((e) => `"${(e.title || "").replace(/"/g, '""')}",${e.amount},${e.category},${e.date},${e.frequency || "One-time"}`)
-      .join("\n");
-    const blob = new Blob([header + rows], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `money-dashboard-${todayStr}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const backupJSON = () => {
@@ -1992,7 +1320,13 @@ export default function App() {
     return expenses.filter((e) => e.date?.startsWith(monthFilter));
   }, [expenses, monthFilter]);
 
-  const total = useMemo(() => monthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0), [monthExpenses]);
+  const activeMonthExpenses = useMemo(() => {
+    return expenses.filter((e) => e.date?.startsWith(activeMonth));
+  }, [expenses, activeMonth]);
+
+  const total = useMemo(() => activeMonthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0), [activeMonthExpenses]);
+  const allTimeTotal = useMemo(() => expenses.reduce((s, e) => s + Number(e.amount || 0), 0), [expenses]);
+  const monthTotal = useMemo(() => monthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0), [monthExpenses]);
   const balance = monthlyIncome - total;
   const savings = Math.max(balance, 0);
   const dailyAvg = daysPassed > 0 ? total / daysPassed : total;
@@ -2010,14 +1344,23 @@ export default function App() {
       .sort((a, b) => b.value - a.value);
   }, [monthExpenses]);
 
+  const activeByCategory = useMemo(() => {
+    const map = {};
+    activeMonthExpenses.forEach((e) => {
+      const cat = e.category || "Other";
+      map[cat] = (map[cat] || 0) + Number(e.amount || 0);
+    });
+    return map;
+  }, [activeMonthExpenses]);
+
   const overBudgetCats = useMemo(
     () =>
       CATEGORIES.filter((c) => {
-        const spent = byCategory.find((x) => x.name === c)?.value || 0;
+        const spent = activeByCategory[c] || 0;
         const limit = budgets[c] || 0;
         return limit > 0 && spent > limit;
       }),
-    [byCategory, budgets]
+    [activeByCategory, budgets]
   );
 
   // Daily Cumulative Burn vs Pace
@@ -2204,7 +1547,7 @@ export default function App() {
 
     let verdict = `You logged ${currRows.length} entries in ${formatShortMonth(target)}.`;
     if (currRows.length === 0) {
-      verdict = `No expenses logged yet for ${formatShortMonth(target)}. Import a bank CSV or quick-add an entry to generate insights.`;
+      verdict = `No expenses logged yet for ${formatShortMonth(target)}. Quick-add an entry to generate insights.`;
     } else if (monthlyIncome > 0 && netSaved >= 0) {
       verdict = `Strong discipline — you kept ${currencySymbol}${netSaved.toFixed(0)} (${savingsRate}%) unspent with ${underBudgetCount}/${budgetedCount} categories on budget.`;
     } else if (monthlyIncome > 0 && netSaved < 0) {
@@ -2242,8 +1585,14 @@ export default function App() {
     if (editingId === e.id) {
       return (
         <div key={e.id} className="ledger-row">
-          <div className="edit-inline">
-            <input value={editTitle} onChange={(ev) => setEditTitle(ev.target.value)} aria-label="Edit title" />
+          <form
+            className="edit-inline"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              saveEdit(e.id);
+            }}
+          >
+            <input value={editTitle} onChange={(ev) => setEditTitle(ev.target.value)} aria-label="Edit title" autoFocus />
             <input type="number" step="0.01" value={editAmount} onChange={(ev) => setEditAmount(ev.target.value)} aria-label="Edit amount" />
             <select value={editCategory} onChange={(ev) => setEditCategory(ev.target.value)} aria-label="Edit category">
               {CATEGORIES.map((c) => (
@@ -2257,14 +1606,14 @@ export default function App() {
             </select>
             <input type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)} aria-label="Edit date" />
             <div className="row-actions">
-              <button type="button" className="row-icon-btn" onClick={() => saveEdit(e.id)} aria-label="Save changes">
+              <button type="submit" className="row-icon-btn" aria-label="Save changes">
                 <Check size={14} />
               </button>
               <button type="button" className="row-icon-btn" onClick={() => setEditingId(null)} aria-label="Cancel edit">
                 <X size={14} />
               </button>
             </div>
-          </div>
+          </form>
         </div>
       );
     }
@@ -2452,7 +1801,7 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <button type="button" onClick={() => setShowAddModal(true)}>
+            <button type="button" onClick={openAddModal}>
               <Plus size={16} />
               <span>Add Expense</span>
             </button>
@@ -2630,7 +1979,7 @@ export default function App() {
 
               <div className="card stat">
                 <div className="stat-top">
-                  <span className="stat-label">Total Spent</span>
+                  <span className="stat-label">{monthFilter === "All" ? "Spent This Month" : "Total Spent"}</span>
                   <div className="stat-icon spent">
                     <TrendingDown size={17} />
                   </div>
@@ -2648,9 +1997,11 @@ export default function App() {
                   </div>
                 )}
                 <span className="stat-note">
-                  {monthlyIncome > 0
-                    ? `${rawSpentPct}% of income · ${monthExpenses.length} ${monthExpenses.length === 1 ? "entry" : "entries"}`
-                    : `${monthExpenses.length} ${monthExpenses.length === 1 ? "entry" : "entries"} · ${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
+                  {monthFilter === "All"
+                    ? `All-time: ${currencySymbol}${allTimeTotal.toFixed(0)} · ${expenses.length} ${expenses.length === 1 ? "entry" : "entries"}`
+                    : monthlyIncome > 0
+                      ? `${rawSpentPct}% of income · ${activeMonthExpenses.length} ${activeMonthExpenses.length === 1 ? "entry" : "entries"}`
+                      : `${activeMonthExpenses.length} ${activeMonthExpenses.length === 1 ? "entry" : "entries"} · ${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
                 </span>
               </div>
 
@@ -2717,33 +2068,27 @@ export default function App() {
                     setQuickTitle(val);
                     if (!val.trim()) {
                       setQuickCatTouched(false);
-                      setQuickAutoSource("");
+                      setQuickAutoSuggested(false);
                     } else if (!quickCatTouched) {
-                      const detected = autoCategorizeExpense(val, "", merchantRules);
-                      if (detected.category !== "Other") {
-                        setQuickCategory(detected.category);
-                        setQuickAutoSource(detected.matchSource);
+                      const suggested = suggestCategoryFromTitle(val);
+                      if (suggested) {
+                        setQuickCategory(suggested);
+                        setQuickAutoSuggested(true);
                       } else {
-                        setQuickAutoSource("");
+                        setQuickAutoSuggested(false);
                       }
                     }
                   }}
-                  placeholder="Description (e.g. Groceries, Rent, Tim Hortons)"
+                  placeholder="Description (e.g. Groceries, Rent, Coffee)"
                 />
                 <select
                   value={quickCategory}
                   onChange={(e) => {
                     setQuickCategory(e.target.value);
                     setQuickCatTouched(true);
-                    setQuickAutoSource("");
+                    setQuickAutoSuggested(false);
                   }}
-                  title={
-                    quickAutoSource === "learned"
-                      ? "Matched from your saved merchant rules"
-                      : quickAutoSource === "keyword"
-                        ? "Auto-suggested from description"
-                        : "Select category"
-                  }
+                  title={quickAutoSuggested ? "Auto-suggested from description" : "Select category"}
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c}>{c}</option>
@@ -2782,8 +2127,8 @@ export default function App() {
 
                 {expenses.length === 0 ? (
                   <div className="empty-state" style={{ padding: "48px 16px" }}>
-                    <p>Log your first expense or import a bank CSV to chart your cashflow pace.</p>
-                    <button type="button" onClick={() => setShowAddModal(true)}>
+                    <p>Log your first expense to chart your cashflow pace.</p>
+                    <button type="button" onClick={openAddModal}>
                       <Plus size={15} />
                       <span>Log First Expense</span>
                     </button>
@@ -2809,6 +2154,7 @@ export default function App() {
                           strokeDasharray="4 4"
                           strokeWidth={2}
                           fill="transparent"
+                          dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 3 } : false}
                         />
                       )}
                       <Area
@@ -2817,6 +2163,7 @@ export default function App() {
                         stroke={darkMode ? "#dfc188" : "#9a7437"}
                         strokeWidth={2.5}
                         fill="url(#spentGrad)"
+                        dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 4, strokeWidth: 2 } : false}
                       />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -2862,7 +2209,7 @@ export default function App() {
 
                       <div className="cat-breakdown">
                         {byCategory.map((entry, idx) => {
-                          const pct = total > 0 ? Math.round((entry.value / total) * 100) : 0;
+                          const pct = monthTotal > 0 ? Math.round((entry.value / monthTotal) * 100) : 0;
                           const color = catColors[CATEGORIES.indexOf(entry.name) >= 0 ? CATEGORIES.indexOf(entry.name) : idx % catColors.length];
                           return (
                             <button
@@ -2929,16 +2276,7 @@ export default function App() {
                   </span>
                 </div>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <label
-                    className="ghost-btn"
-                    htmlFor="import-statement-input"
-                    style={{ cursor: statementReading ? "wait" : "pointer", minHeight: 40, padding: "8px 16px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5, opacity: statementReading ? 0.6 : 1 }}
-                  >
-                    <Upload size={15} />
-                    <span>{statementReading ? "Reading Statement..." : "Import CSV / PDF"}</span>
-                  </label>
-                  <input id="import-statement-input" type="file" accept=".csv,.pdf" onChange={importStatementFile} disabled={statementReading} style={{ display: "none" }} />
-                  <button type="button" onClick={() => setShowAddModal(true)}>
+                  <button type="button" onClick={openAddModal}>
                     <Plus size={15} />
                     <span>New Expense</span>
                   </button>
@@ -2951,7 +2289,7 @@ export default function App() {
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search description, account, or category..."
+                    placeholder="Search description or category..."
                   />
                 </div>
                 <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
@@ -2971,6 +2309,20 @@ export default function App() {
                   <option value="highest">Highest amount</option>
                   <option value="lowest">Lowest amount</option>
                 </select>
+                {(search || categoryFilter !== "All" || typeFilter !== "All") && (
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    onClick={() => {
+                      setSearch("");
+                      setCategoryFilter("All");
+                      setTypeFilter("All");
+                    }}
+                  >
+                    <X size={14} />
+                    <span>Clear</span>
+                  </button>
+                )}
               </div>
 
               <div style={{ marginBottom: 16 }}>
@@ -2999,10 +2351,25 @@ export default function App() {
               ) : filtered.length === 0 ? (
                 <div className="empty-state">
                   <p>No transactions match the current search or period filter.</p>
-                  <button type="button" onClick={() => setShowAddModal(true)}>
-                    <Plus size={15} />
-                    <span>Add Expense</span>
-                  </button>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                    {(search || categoryFilter !== "All" || typeFilter !== "All") && (
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        onClick={() => {
+                          setSearch("");
+                          setCategoryFilter("All");
+                          setTypeFilter("All");
+                        }}
+                      >
+                        <span>Clear Filters</span>
+                      </button>
+                    )}
+                    <button type="button" onClick={openAddModal}>
+                      <Plus size={15} />
+                      <span>Add Expense</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="ledger-list">{filtered.map(renderLedgerRow)}</div>
@@ -3025,7 +2392,7 @@ export default function App() {
                         {currencySymbol}
                         {fixedRemainingAmt.toFixed(2)}
                       </span>{" "}
-                      remaining · Auto-paid from ledger or statement
+                      remaining · Auto-paid from ledger
                     </span>
                   </div>
                 </div>
@@ -3073,13 +2440,13 @@ export default function App() {
                   <div className="empty-state">
                     <p>
                       Add your recurring monthly fixed expenses like Rent, Transportation, Internet, or Utilities.
-                      Matching words in your ledger or imported CSV / PDF statements will automatically mark them Paid.
+                      Matching entries in your ledger will automatically mark them Paid.
                     </p>
                   </div>
                 ) : (
                   <div>
                     {fixedExpenses.map((item) => {
-                      const matchedExp = findMatchingExpenseForFixed(item.title, monthExpenses);
+                      const matchedExp = findMatchingExpenseForFixed(item.title, activeMonthExpenses);
                       const isOverdue = !item.paid && item.dueDate < todayStr;
                       return (
                         <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
@@ -3143,12 +2510,12 @@ export default function App() {
                 <div className="card-head">
                   <div>
                     <h2>Category Spending Limits</h2>
-                    <span className="card-sub">Monthly spending caps per category</span>
+                    <span className="card-sub">Monthly spending caps per category ({formatShortMonth(activeMonth)})</span>
                   </div>
                 </div>
                 <div>
                   {CATEGORIES.map((cat) => {
-                    const spent = byCategory.find((x) => x.name === cat)?.value || 0;
+                    const spent = activeByCategory[cat] || 0;
                     const limit = budgets[cat] || 0;
                     const pct = limit > 0 ? Math.min(Math.round((spent / limit) * 100), 100) : 0;
                     const state = limit > 0 && spent > limit ? "over" : limit > 0 && spent >= limit * 0.8 ? "warn" : "ok";
@@ -3247,7 +2614,7 @@ export default function App() {
 
                 <div className="field">
                   <label>Currency Display</label>
-                  <div style={{ position: "relative", maxWidth: 280 }}>
+                  <div ref={currencyDropdownRef} style={{ position: "relative", maxWidth: 280 }}>
                     <button
                       type="button"
                       className="ghost-btn"
@@ -3286,97 +2653,15 @@ export default function App() {
               <hr className="modal-divider" />
 
               <div className="field" style={{ marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                  <div>
-                    <label style={{ marginBottom: 2 }}>English Lexicon &amp; Learned Rules</label>
-                    <span style={{ fontSize: 12, color: "var(--ink-dim)" }}>
-                      {`${LEXICON_WORD_COUNT.toLocaleString()} built-in English spending terms · `}
-                      {Object.keys(merchantRules).length === 0
-                        ? "corrections during import or editing are saved here automatically."
-                        : `${Object.keys(merchantRules).length} custom merchant rule${Object.keys(merchantRules).length === 1 ? "" : "s"} remembered`}
-                    </span>
-                  </div>
-                  {Object.keys(merchantRules).length > 0 && (
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
-                        onClick={() => setShowLearnedRules((v) => !v)}
-                      >
-                        {showLearnedRules ? "Hide" : "Manage"}
-                      </button>
-                      <button
-                        type="button"
-                        className="danger-ghost-btn"
-                        style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
-                        onClick={clearLearnedRules}
-                      >
-                        Clear All
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {showLearnedRules && Object.keys(merchantRules).length > 0 && (
-                  <div className="csv-preview-list" style={{ maxHeight: 160, marginTop: 10 }}>
-                    {Object.entries(merchantRules).map(([mKey, mCat]) => (
-                      <div
-                        key={mKey}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          padding: "7px 12px",
-                          borderTop: "1px solid var(--stroke)",
-                          fontSize: 12.5,
-                        }}
-                      >
-                        <span style={{ fontWeight: 500, color: "var(--ink)" }}>{mKey}</span>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <span style={{ color: "var(--accent)", fontWeight: 600 }}>{mCat}</span>
-                          <button
-                            type="button"
-                            className="row-icon-btn del"
-                            onClick={() => removeLearnedRule(mKey)}
-                            aria-label={`Remove rule for ${mKey}`}
-                          >
-                            <X size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <hr className="modal-divider" />
-
-              <div className="field" style={{ marginBottom: 14 }}>
                 <label>Signed in as</label>
                 <div style={{ fontWeight: 600 }}>{user.email}</div>
               </div>
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <label
-                    className="ghost-btn"
-                    htmlFor="settings-import-statement"
-                    style={{ cursor: statementReading ? "wait" : "pointer", minHeight: 40, padding: "8px 16px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5, opacity: statementReading ? 0.6 : 1 }}
-                  >
-                    <Upload size={15} />
-                    <span>{statementReading ? "Reading..." : "Import CSV / PDF"}</span>
-                  </label>
-                  <input id="settings-import-statement" type="file" accept=".csv,.pdf" onChange={importStatementFile} disabled={statementReading} style={{ display: "none" }} />
-                  <button type="button" className="ghost-btn" onClick={exportCSV}>
-                    <Download size={15} />
-                    <span>Export CSV</span>
-                  </button>
-                  <button type="button" className="ghost-btn" onClick={backupJSON}>
-                    <Download size={15} />
-                    <span>Backup JSON</span>
-                  </button>
-                </div>
+                <button type="button" className="ghost-btn" onClick={backupJSON}>
+                  <Download size={15} />
+                  <span>Backup JSON</span>
+                </button>
                 <button type="button" className="danger-ghost-btn" onClick={signOut}>
                   <LogOut size={15} />
                   <span>Sign Out</span>
@@ -3409,14 +2694,14 @@ export default function App() {
                       setTitle(val);
                       if (!val.trim()) {
                         setModalCatTouched(false);
-                        setModalAutoSource("");
+                        setModalAutoSuggested(false);
                       } else if (!modalCatTouched) {
-                        const detected = autoCategorizeExpense(val, "", merchantRules);
-                        if (detected.category !== "Other") {
-                          setCategory(detected.category);
-                          setModalAutoSource(detected.matchSource);
+                        const suggested = suggestCategoryFromTitle(val);
+                        if (suggested) {
+                          setCategory(suggested);
+                          setModalAutoSuggested(true);
                         } else {
-                          setModalAutoSource("");
+                          setModalAutoSuggested(false);
                         }
                       }
                     }}
@@ -3439,10 +2724,8 @@ export default function App() {
                   <div className="field">
                     <label htmlFor="modal-category">
                       Category{" "}
-                      {modalAutoSource && (
-                        <span style={{ fontWeight: 500, color: "var(--accent)", marginLeft: 4 }}>
-                          · {modalAutoSource === "learned" ? "Your rule" : "Auto"}
-                        </span>
+                      {modalAutoSuggested && (
+                        <span style={{ fontWeight: 500, color: "var(--accent)", marginLeft: 4 }}>· Auto</span>
                       )}
                     </label>
                     <select
@@ -3451,7 +2734,7 @@ export default function App() {
                       onChange={(e) => {
                         setCategory(e.target.value);
                         setModalCatTouched(true);
-                        setModalAutoSource("");
+                        setModalAutoSuggested(false);
                       }}
                     >
                       {CATEGORIES.map((c) => (
@@ -3572,153 +2855,6 @@ export default function App() {
                 <button type="button" onClick={() => setShowWrappedModal(false)}>
                   <span>Done</span>
                 </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL: BANK STATEMENT IMPORT PREVIEW (CSV & PDF) */}
-        {csvPreview && (
-          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="csv-modal-title" onClick={() => !csvImporting && setCsvPreview(null)}>
-            <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
-              <div className="card-head" style={{ marginBottom: 4 }}>
-                <div>
-                  <h2 id="csv-modal-title">
-                    {csvPreview.sourceType === "pdf" ? "Review PDF Statement Import" : "Review Bank CSV Import"}
-                  </h2>
-                  <span className="card-sub">
-                    {csvPreview.fileName} · {csvPreview.rows.filter((r) => r.selected).length} selected
-                    {csvPreview.rows.filter((r) => r.category === "Other").length > 0
-                      ? ` · ${csvPreview.rows.filter((r) => r.category === "Other").length} need review (edits are remembered)`
-                      : ""}
-                    {csvPreview.rows.filter((r) => r.matchedFixedTitle).length > 0
-                      ? ` · ${csvPreview.rows.filter((r) => r.matchedFixedTitle).length} match fixed expenses`
-                      : ""}
-                    {csvPreview.rows.filter((r) => r.isDuplicate).length > 0
-                      ? ` · ${csvPreview.rows.filter((r) => r.isDuplicate).length} duplicate${csvPreview.rows.filter((r) => r.isDuplicate).length === 1 ? "" : "s"} unchecked`
-                      : ""}
-                    {csvPreview.skippedCredits > 0 ? ` · ${csvPreview.skippedCredits} credits skipped` : ""}
-                  </span>
-                </div>
-                <button type="button" className="icon-btn" onClick={() => !csvImporting && setCsvPreview(null)} aria-label="Close import preview">
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="csv-preview-list">
-                {csvPreview.rows.map((r) => (
-                  <div key={r.key} className={`csv-preview-row ${r.isDuplicate ? "dup" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={r.selected}
-                      onChange={() => toggleCsvRow(r.key)}
-                      aria-label={`Include ${r.title}`}
-                      style={{ minHeight: 16, width: 16, padding: 0 }}
-                    />
-                    <span className="mono csv-date" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
-                      {r.date}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {r.title}
-                      </div>
-                      {(r.matchedFixedTitle || r.isDuplicate || r.autoDetected || r.userEdited || r.category === "Other") && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: r.matchedFixedTitle
-                              ? "var(--good)"
-                              : r.isDuplicate
-                                ? "var(--warn)"
-                                : r.category === "Other"
-                                  ? "var(--ink-muted)"
-                                  : "var(--accent)",
-                          }}
-                        >
-                          {r.matchedFixedTitle
-                            ? `Matches fixed expense: ${r.matchedFixedTitle} (will mark Paid)`
-                            : r.isDuplicate
-                              ? "Already in ledger (unchecked to avoid duplicate)"
-                              : r.userEdited
-                                ? "Saved rule for future imports"
-                                : r.matchSource === "learned"
-                                  ? "Matched saved merchant rule"
-                                  : r.autoDetected
-                                    ? r.matchedTerm
-                                      ? `Matched English term "${r.matchedTerm}"`
-                                      : "Auto-categorized"
-                                    : "Pick a category to teach future imports"}
-                        </div>
-                      )}
-                    </div>
-                    <select
-                      value={r.category}
-                      onChange={(e) => updateCsvRowCategory(r.key, e.target.value)}
-                      aria-label={`Category for ${r.title}`}
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                    <strong className="num" style={{ textAlign: "right", color: "var(--ink)" }}>
-                      {currencySymbol}
-                      {r.amount.toFixed(2)}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ display: "flex", gap: 10, justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", marginTop: 16 }}>
-                <div style={{ display: "flex", gap: 8 }}>
-                  {csvPreview.rows.some((r) => !r.selected) ? (
-                    <button
-                      type="button"
-                      className="ghost-btn"
-                      disabled={csvImporting}
-                      style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
-                      onClick={() =>
-                        setCsvPreview((prev) =>
-                          prev ? { ...prev, rows: prev.rows.map((r) => ({ ...r, selected: true })) } : null
-                        )
-                      }
-                    >
-                      Select all ({csvPreview.rows.length})
-                    </button>
-                  ) : (
-                    csvPreview.rows.some((r) => r.isDuplicate) && (
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        disabled={csvImporting}
-                        style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
-                        onClick={() =>
-                          setCsvPreview((prev) =>
-                            prev ? { ...prev, rows: prev.rows.map((r) => ({ ...r, selected: !r.isDuplicate })) } : null
-                          )
-                        }
-                      >
-                        Uncheck duplicates
-                      </button>
-                    )
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: 10 }}>
-                  <button type="button" className="ghost-btn" disabled={csvImporting} onClick={() => setCsvPreview(null)}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={csvImporting || csvPreview.rows.filter((r) => r.selected).length === 0}
-                    onClick={commitCsvImport}
-                  >
-                    <Upload size={15} />
-                    <span>
-                      {csvImporting
-                        ? "Importing..."
-                        : `Import ${csvPreview.rows.filter((r) => r.selected).length} Expenses`}
-                    </span>
-                  </button>
-                </div>
               </div>
             </div>
           </div>
