@@ -44,15 +44,6 @@ import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton.jsx";
 const CATEGORIES = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
 const FREQUENCIES = ["One-time", "Fixed", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
 
-const FIXED_EXPENSE_PRESETS = [
-  { label: "Rent", value: "Monthly Rent" },
-  { label: "Transportation", value: "Transportation" },
-  { label: "Utilities", value: "Utilities & Hydro" },
-  { label: "Internet", value: "Internet" },
-  { label: "Phone", value: "Phone Plan" },
-  { label: "Insurance", value: "Insurance" },
-];
-
 const CAT_COLORS_DARK = ["#dfc188", "#4ade80", "#60a5fa", "#c084fc", "#fb7185", "#94a3b8"];
 const CAT_COLORS_LIGHT = ["#9a7437", "#15803d", "#1d4ed8", "#7c3aed", "#be123c", "#64748b"];
 
@@ -706,8 +697,6 @@ export default function App() {
   // Monthly Fixed Expense Form
   const [fixedTitle, setFixedTitle] = useState("");
   const [fixedAmount, setFixedAmount] = useState("");
-  const [fixedDue, setFixedDue] = useState(todayStr);
-  const fixedAmountRef = useRef(null);
 
   // Month-End Wrapped
   const [showWrappedModal, setShowWrappedModal] = useState(false);
@@ -1160,8 +1149,8 @@ export default function App() {
     const existingMatch = findMatchingExpenseForFixed(clean, scopedExpenses);
     const initiallyPaid = Boolean(existingMatch);
     const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
-    const nextItem = { id: tempId, title: clean, amount: num, dueDate: fixedDue || todayStr, paid: initiallyPaid };
-    setFixedExpenses((prev) => [...prev, nextItem].sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || "")));
+    const nextItem = { id: tempId, title: clean, amount: num, dueDate: todayStr, paid: initiallyPaid };
+    setFixedExpenses((prev) => [...prev, nextItem]);
     setFixedTitle("");
     setFixedAmount("");
 
@@ -1177,7 +1166,7 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ title: clean, amount: num, due_date: fixedDue || todayStr, paid: initiallyPaid }),
+        body: JSON.stringify({ title: clean, amount: num, due_date: todayStr, paid: initiallyPaid }),
       });
       if (res.status === 401) {
         handleUnauthorized();
@@ -1507,7 +1496,7 @@ export default function App() {
       [...fixedExpenses].sort(
         (a, b) =>
           Number(Boolean(a.paid)) - Number(Boolean(b.paid)) ||
-          (a.dueDate || "").localeCompare(b.dueDate || "")
+          (a.title || "").localeCompare(b.title || "")
       ),
     [fixedExpenses]
   );
@@ -2183,44 +2172,28 @@ export default function App() {
                     {currencySymbol}
                     {fixedRemainingAmt.toFixed(2)}
                   </span>{" "}
-                  remaining · Unpaid sorted first
+                  remaining
                 </span>
               </div>
-            </div>
-
-            <div className="preset-strip" aria-label="Quick fixed expense presets">
-              {FIXED_EXPENSE_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className="preset-btn"
-                  onClick={() => {
-                    setFixedTitle(preset.value);
-                    fixedAmountRef.current?.focus();
-                  }}
-                >
-                  + {preset.label}
-                </button>
-              ))}
             </div>
 
             <form onSubmit={addFixedExpense} className="bill-form">
               <input
                 value={fixedTitle}
                 onChange={(e) => setFixedTitle(e.target.value)}
-                placeholder="Fixed expense (e.g. Rent, Transportation, Hydro)"
+                placeholder="Fixed expense (e.g. Rent, Internet)"
+                aria-label="Fixed expense description"
                 required
               />
               <input
-                ref={fixedAmountRef}
                 type="number"
                 step="0.01"
                 value={fixedAmount}
                 onChange={(e) => setFixedAmount(e.target.value)}
                 placeholder={currencySymbol}
+                aria-label="Fixed expense amount"
                 required
               />
-              <input type="date" value={fixedDue} onChange={(e) => setFixedDue(e.target.value)} required />
               <button type="submit">
                 <Plus size={15} />
                 <span>Add</span>
@@ -2228,17 +2201,13 @@ export default function App() {
             </form>
 
             {sortedFixedExpenses.length === 0 ? (
-              <div className="empty-state">
-                <p>
-                  Add your recurring monthly fixed expenses like Rent, Transportation, Internet, or Utilities.
-                  Matching entries in your ledger will automatically mark them Paid.
-                </p>
+              <div className="empty-state" style={{ padding: "28px 16px" }}>
+                <p>Add recurring fixed costs like Rent, Internet, or Phone. Matching ledger entries auto-mark them Paid.</p>
               </div>
             ) : (
               <div>
                 {sortedFixedExpenses.map((item) => {
                   const matchedExp = findMatchingExpenseForFixed(item.title, activeMonthExpenses);
-                  const isOverdue = !item.paid && item.dueDate < todayStr;
                   return (
                     <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
                       <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
@@ -2255,19 +2224,18 @@ export default function App() {
                             {item.title}
                           </strong>
                           <span
-                            className="mono"
                             style={{
                               fontSize: 12,
-                              color: item.paid ? "var(--good)" : isOverdue ? "var(--bad)" : "var(--ink-dim)",
+                              color: item.paid ? "var(--good)" : "var(--ink-dim)",
                             }}
                           >
                             {item.paid
                               ? matchedExp
                                 ? `Paid · Matched "${matchedExp.title}"`
-                                : `Paid · ${item.dueDate}`
+                                : "Paid"
                               : matchedExp
                                 ? `Match found: "${matchedExp.title}"`
-                                : `Cycle ${item.dueDate} · ${isOverdue ? "Past due" : "Unpaid"}`}
+                                : "Unpaid"}
                           </span>
                         </div>
                       </div>
