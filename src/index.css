@@ -94,7 +94,6 @@ h1, h2, h3, h4 {
 }
 
 .num,
-.stat strong,
 .row-amount,
 .mono {
   font-family: var(--font-mono);
@@ -216,18 +215,18 @@ h1, h2, h3, h4 {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
 }
 
 .nav-link {
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 8px 2px;
-  min-height: 40px;
+  padding: 6px 2px;
+  min-height: 36px;
   border-radius: 0;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-dim);
   cursor: pointer;
@@ -237,18 +236,7 @@ h1, h2, h3, h4 {
   transition: color 0.16s ease;
 }
 
-.nav-link:hover {
-  color: var(--ink);
-  transform: none;
-  opacity: 1;
-}
-
-.nav-link.active {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.nav-link.active::after {
+.nav-link::after {
   content: "";
   position: absolute;
   left: 0;
@@ -257,6 +245,19 @@ h1, h2, h3, h4 {
   height: 1.5px;
   background: var(--accent);
   border-radius: 2px;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nav-link:hover:not(:disabled) {
+  color: var(--ink);
+  transform: none;
+  opacity: 1;
+}
+
+.nav-link:hover:not(:disabled)::after {
+  transform: scaleX(1);
 }
 
 .topbar-actions {
@@ -438,21 +439,6 @@ select:focus {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow);
 }
 
-@keyframes tabReveal {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.tab-stage {
-  animation: tabReveal 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
 .card-head {
   display: flex;
   align-items: baseline;
@@ -506,79 +492,66 @@ select:focus {
   gap: 10px;
 }
 
-/* --- 4-CARD BALANCED LUXURY KPI GRID --- */
-.stats-grid {
+/* --- PRIORITY ZONE 1: CASHFLOW PULSE & QUICK LOG --- */
+.priority-deck {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 20px;
+  align-items: stretch;
   margin-bottom: 20px;
 }
 
-.stat {
+.priority-pulse-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  padding: 22px 24px;
-  transition: border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 18px;
 }
 
-.stat:hover {
-  border-color: var(--stroke-strong);
-  transform: translateY(-1px);
-}
-
-.stat-top {
+.pulse-top {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 10px;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
-.stat-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border: 1px solid var(--stroke);
-  background: var(--surface-subtle);
-  color: var(--accent);
-}
-
-.stat-icon.income { color: var(--good); background: var(--good-tint); }
-.stat-icon.spent { color: var(--bad); background: var(--bad-tint); }
-.stat-icon.balance { color: var(--accent); background: var(--accent-tint); }
-.stat-icon.savings { color: var(--good); background: var(--good-tint); }
-
-.stat-label {
+.pulse-kicker {
+  display: block;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-dim);
+  margin-bottom: 4px;
 }
 
-.stat strong {
-  display: block;
-  font-size: 25px;
-  font-weight: 600;
+.pulse-balance {
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 700;
+  line-height: 1.05;
   color: var(--ink);
-  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
-.stat-note {
+.pulse-status {
+  text-align: right;
+}
+
+.pulse-status strong {
   display: block;
-  font-size: 12px;
-  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pulse-meter-wrap {
+  margin-top: -4px;
 }
 
 .stat-meter {
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
   background: var(--surface-subtle);
+  border: 1px solid var(--stroke);
   overflow: hidden;
-  margin-top: 2px;
 }
 
 .stat-meter-fill {
@@ -591,27 +564,122 @@ select:focus {
 .stat-meter-fill.warn { background: var(--warn); }
 .stat-meter-fill.over { background: var(--bad); }
 
+.pulse-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--stroke);
+}
+
+.pulse-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pulse-metric-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  min-height: auto;
+  text-align: left;
+  align-items: flex-start;
+  justify-content: flex-start;
+  border-radius: 6px;
+  color: inherit;
+  white-space: normal;
+}
+
+.pulse-metric-btn:hover:not(:disabled) {
+  transform: none;
+  opacity: 1;
+}
+
+.pulse-metric-btn:hover:not(:disabled) .pulse-metric-label {
+  color: var(--accent);
+}
+
+.pulse-metric-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-dim);
+  transition: color 0.16s ease;
+}
+
+.pulse-metric strong {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.pulse-metric-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
 .good { color: var(--good) !important; }
 .danger { color: var(--bad) !important; }
 .warn { color: var(--warn) !important; }
 
-/* --- QUICK ADD BAR --- */
+/* --- QUICK LOG EXPENSE --- */
 .quick-add-card {
-  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .quick-form {
   display: grid;
-  grid-template-columns: 140px 1.8fr 150px 140px auto;
+  grid-template-columns: 132px 1fr;
   gap: 10px;
   align-items: center;
+}
+
+.quick-form-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.fixed-toggle-btn {
+  padding: 8px 14px;
+  gap: 7px;
+  color: var(--ink-dim);
+}
+
+.fixed-toggle-btn.active {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.quick-form-note {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* --- PRIORITY ZONE 2: OPERATIONS (LEDGER & FIXED BILLS) --- */
+.operations-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 20px;
+  align-items: start;
+  margin-bottom: 20px;
 }
 
 /* --- ANALYTICS CHARTS SPLIT (SYMMETRIC HEIGHT) --- */
 .charts-grid {
   display: grid;
-  grid-template-columns: 1.65fr 1fr;
-  gap: 18px;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 20px;
   align-items: stretch;
 }
 
@@ -886,64 +954,19 @@ select:focus {
 
 .edit-inline {
   display: grid;
-  grid-template-columns: 1.3fr 95px 120px 120px 135px auto;
+  grid-template-columns: 1.4fr 86px 110px 104px 126px auto;
   gap: 8px;
   width: 100%;
   align-items: center;
 }
 
-/* --- TWO-COLUMN BALANCED GRIDS & BUDGETS --- */
-.two-col-grid {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  gap: 18px;
-  align-items: stretch;
-}
-
-.budget-track {
-  height: 7px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--stroke);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.budget-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
-  transition: width 0.25s ease;
-}
-
-.budget-fill.warn { background: var(--warn); }
-.budget-fill.over { background: var(--bad); }
-
-.budget-status-text {
-  display: block;
-  font-size: 12px;
-  margin-top: 4px;
-  color: var(--ink-muted);
-}
-
+/* --- RATIO HEADER & FIXED BILL FORM --- */
 .budget-item-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   font-size: 13px;
   gap: 10px;
-}
-
-.budget-editor-row {
-  display: grid;
-  grid-template-columns: 125px 1fr 118px;
-  gap: 12px;
-  align-items: center;
-  padding: 12px 0;
-  border-top: 1px solid var(--stroke);
-}
-
-.budget-editor-row:first-child {
-  border-top: none;
 }
 
 .preset-strip {
@@ -975,9 +998,13 @@ select:focus {
 
 .bill-form {
   display: grid;
-  grid-template-columns: 1.4fr 100px 142px auto;
+  grid-template-columns: 1fr 132px auto;
   gap: 8px;
   margin-bottom: 16px;
+}
+
+.bill-form input:first-child {
+  grid-column: 1 / -1;
 }
 
 .bill-row {
@@ -1321,16 +1348,17 @@ select:focus {
 
 /* --- RESPONSIVE BREAKPOINTS --- */
 @media (max-width: 1060px) {
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .quick-form {
-    grid-template-columns: 1fr 1fr 1fr;
-  }
+  .priority-deck,
+  .operations-grid,
   .charts-grid,
-  .two-col-grid,
   .settings-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .nav-links {
+    display: none;
   }
 }
 
@@ -1340,19 +1368,16 @@ select:focus {
     gap: 12px;
     padding: 12px 16px;
   }
-  .nav-links {
-    order: 3;
-    width: 100%;
-    overflow-x: auto;
-    gap: 18px;
-    border-top: 1px solid var(--stroke);
-    padding-top: 6px;
+  .pulse-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pulse-status {
+    text-align: left;
   }
   .donut-wrap {
     grid-template-columns: 1fr;
     justify-items: center;
   }
-  .quick-form,
   .bill-form,
   .edit-inline {
     grid-template-columns: 1fr;
@@ -1363,14 +1388,15 @@ select:focus {
   .wrapped-grid {
     grid-template-columns: 1fr;
   }
+  .quick-form,
+  .quick-form-actions {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 520px) {
   .app {
     padding: 14px 12px 48px;
-  }
-  .stats-grid {
-    grid-template-columns: 1fr;
   }
   .brand-mark {
     font-size: 22px;

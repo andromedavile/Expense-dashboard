@@ -12,10 +12,6 @@ import {
   Cell,
 } from "recharts";
 import {
-  Wallet,
-  TrendingUp,
-  TrendingDown,
-  PiggyBank,
   Search,
   Trash2,
   Download,
@@ -25,7 +21,6 @@ import {
   Sun,
   LogIn,
   LogOut,
-  Zap,
   Lock,
   Eye,
   EyeOff,
@@ -41,20 +36,13 @@ import {
   CloudLightning,
   MapPin,
   Sparkles,
+  Repeat,
 } from "lucide-react";
 import ThreeBackground from "./ThreeBackground.jsx";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton.jsx";
 
 const CATEGORIES = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
-const FREQUENCIES = ["One-time", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
-const DEFAULT_BUDGETS = {
-  Food: 350,
-  Housing: 1200,
-  Transport: 180,
-  Entertainment: 120,
-  Shopping: 250,
-  Other: 150,
-};
+const FREQUENCIES = ["One-time", "Fixed", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
 
 const FIXED_EXPENSE_PRESETS = [
   { label: "Rent", value: "Monthly Rent" },
@@ -673,10 +661,6 @@ export default function App() {
     const c = readCache(readStoredUser()?.id);
     return Array.isArray(c.bills) ? c.bills : [];
   });
-  const [budgets, setBudgets] = useState(() => {
-    const c = readCache(readStoredUser()?.id);
-    return c.budgets && typeof c.budgets === "object" ? { ...DEFAULT_BUDGETS, ...c.budgets } : DEFAULT_BUDGETS;
-  });
   const [monthlyIncome, setMonthlyIncome] = useState(() => {
     const c = readCache(readStoredUser()?.id);
     return typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0;
@@ -686,8 +670,7 @@ export default function App() {
     return typeof c.savingsGoal === "number" ? c.savingsGoal : 0;
   });
 
-  // Navigation & Filters (3 Tidy Tabs: overview | ledger | budgets)
-  const [activeTab, setActiveTab] = useState("overview");
+  // Filters & Form Controls
   const [monthFilter, setMonthFilter] = useState(currentMonthStr);
   const [chartView, setChartView] = useState("daily");
   const [search, setSearch] = useState("");
@@ -701,7 +684,7 @@ export default function App() {
   const [quickCategory, setQuickCategory] = useState("Food");
   const [quickCatTouched, setQuickCatTouched] = useState(false);
   const [quickAutoSuggested, setQuickAutoSuggested] = useState(false);
-  const [quickFreq, setQuickFreq] = useState("One-time");
+  const [quickIsFixed, setQuickIsFixed] = useState(false);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [title, setTitle] = useState("");
@@ -740,7 +723,6 @@ export default function App() {
     const c = readCache(userId);
     setExpenses(Array.isArray(c.expenses) ? c.expenses : []);
     setFixedExpenses(Array.isArray(c.bills) ? c.bills : []);
-    setBudgets(c.budgets && typeof c.budgets === "object" ? { ...DEFAULT_BUDGETS, ...c.budgets } : DEFAULT_BUDGETS);
     setMonthlyIncome(typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0);
     setSavingsGoal(typeof c.savingsGoal === "number" ? c.savingsGoal : 0);
   };
@@ -778,25 +760,14 @@ export default function App() {
         const nextIncome = Number(data.settings?.monthly_income || 0);
         const nextGoal = Number(data.settings?.savings_goal || 0);
 
-        const nextBudgets = { ...DEFAULT_BUDGETS };
-        if (Array.isArray(data.budgets)) {
-          data.budgets.forEach((b) => {
-            if (b.category && Number.isFinite(Number(b.limit_amount))) {
-              nextBudgets[b.category] = Number(b.limit_amount);
-            }
-          });
-        }
-
         setExpenses(nextExpenses);
         setFixedExpenses(nextFixed);
         setMonthlyIncome(nextIncome);
         setSavingsGoal(nextGoal);
-        setBudgets(nextBudgets);
 
         writeCache(user.id, {
           expenses: nextExpenses,
           bills: nextFixed,
-          budgets: nextBudgets,
           monthlyIncome: nextIncome,
           savingsGoal: nextGoal,
         });
@@ -815,8 +786,8 @@ export default function App() {
   // Persist local cache whenever financial state updates
   useEffect(() => {
     if (!user) return;
-    writeCache(user.id, { expenses, bills: fixedExpenses, budgets, monthlyIncome, savingsGoal });
-  }, [user, expenses, fixedExpenses, budgets, monthlyIncome, savingsGoal]);
+    writeCache(user.id, { expenses, bills: fixedExpenses, monthlyIncome, savingsGoal });
+  }, [user, expenses, fixedExpenses, monthlyIncome, savingsGoal]);
 
   // Cleanup pending timers on unmount
   const settingsSyncTimer = useRef(null);
@@ -953,7 +924,6 @@ export default function App() {
     setUser(null);
     setExpenses([]);
     setFixedExpenses([]);
-    setBudgets(DEFAULT_BUDGETS);
     setMonthlyIncome(0);
     setSavingsGoal(0);
     setLastDeleted(null);
@@ -967,7 +937,6 @@ export default function App() {
     setShowSettingsModal(false);
     setShowAddModal(false);
     setShowWrappedModal(false);
-    setActiveTab("overview");
   };
 
   const openAddModal = () => {
@@ -1063,11 +1032,12 @@ export default function App() {
       return;
     }
     setError("");
-    doAddExpense(cleanTitle, num, quickCategory, todayStr, quickFreq);
+    doAddExpense(cleanTitle, num, quickCategory, todayStr, quickIsFixed ? "Fixed" : "One-time");
     setQuickAmount("");
     setQuickTitle("");
     setQuickCatTouched(false);
     setQuickAutoSuggested(false);
+    setQuickIsFixed(false);
   };
 
   const handleAddModalSubmit = (e) => {
@@ -1177,25 +1147,7 @@ export default function App() {
     }
   };
 
-  // Category Budgets & Monthly Fixed Expenses
-  const updateBudgetLimit = async (cat, rawVal) => {
-    const val = Math.max(0, Number(rawVal) || 0);
-    setBudgets((prev) => ({ ...prev, [cat]: val }));
-    if (!authToken || user?.id === "guest") return;
-    try {
-      const res = await fetch(`${API_URL}/budgets`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ category: cat, limit_amount: val }),
-      });
-      if (res.status === 401) handleUnauthorized();
-    } catch {
-      // kept in cache
-    }
-  };
+  // Monthly Fixed Expenses
 
   const addFixedExpense = async (e) => {
     e.preventDefault();
@@ -1288,7 +1240,6 @@ export default function App() {
       currency,
       monthlyIncome,
       savingsGoal,
-      budgets,
       fixedExpenses,
       expenses,
     };
@@ -1344,25 +1295,6 @@ export default function App() {
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
   }, [monthExpenses]);
-
-  const activeByCategory = useMemo(() => {
-    const map = {};
-    activeMonthExpenses.forEach((e) => {
-      const cat = e.category || "Other";
-      map[cat] = (map[cat] || 0) + Number(e.amount || 0);
-    });
-    return map;
-  }, [activeMonthExpenses]);
-
-  const overBudgetCats = useMemo(
-    () =>
-      CATEGORIES.filter((c) => {
-        const spent = activeByCategory[c] || 0;
-        const limit = budgets[c] || 0;
-        return limit > 0 && spent > limit;
-      }),
-    [activeByCategory, budgets]
-  );
 
   // Daily Cumulative Burn vs Pace
   const dailySeries = useMemo(() => {
@@ -1458,15 +1390,13 @@ export default function App() {
     if (!spotlightCatName) return null;
     const rows = monthExpenses.filter((e) => (e.category || "Other") === spotlightCatName);
     const sum = rows.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const limit = budgets[spotlightCatName] || 0;
     return {
       name: spotlightCatName,
       count: rows.length,
       sum,
       avg: rows.length > 0 ? sum / rows.length : 0,
-      remaining: limit > 0 ? limit - sum : null,
     };
-  }, [spotlightCatName, monthExpenses, budgets]);
+  }, [spotlightCatName, monthExpenses]);
 
   // Animated KPIs
   const animatedIncome = useCountUp(monthlyIncome);
@@ -1536,23 +1466,15 @@ export default function App() {
     const peakEntry = Object.entries(dayTotals).sort((a, b) => b[1] - a[1])[0] || null;
     const peakDay = peakEntry ? { date: peakEntry[0], amount: peakEntry[1] } : null;
 
-    let underBudgetCount = 0;
-    let budgetedCount = 0;
-    CATEGORIES.forEach((c) => {
-      const limit = budgets[c] || 0;
-      if (limit > 0) {
-        budgetedCount++;
-        if ((catMap[c] || 0) <= limit) underBudgetCount++;
-      }
-    });
+    const activeCatCount = Object.keys(catMap).length;
 
     let verdict = `You logged ${currRows.length} entries in ${formatShortMonth(target)}.`;
     if (currRows.length === 0) {
       verdict = `No expenses logged yet for ${formatShortMonth(target)}. Quick-add an entry to generate insights.`;
     } else if (monthlyIncome > 0 && netSaved >= 0) {
-      verdict = `Strong discipline — you kept ${currencySymbol}${netSaved.toFixed(0)} (${savingsRate}%) unspent with ${underBudgetCount}/${budgetedCount} categories on budget.`;
+      verdict = `Strong discipline — you kept ${currencySymbol}${netSaved.toFixed(0)} (${savingsRate}%) unspent across ${currRows.length} entries.`;
     } else if (monthlyIncome > 0 && netSaved < 0) {
-      verdict = `Spending exceeded monthly income by ${currencySymbol}${Math.abs(netSaved).toFixed(0)}. Review limits in Fixed & Limits for next month.`;
+      verdict = `Spending exceeded monthly income by ${currencySymbol}${Math.abs(netSaved).toFixed(0)}. Review your ledger for next month.`;
     } else if (topCat) {
       verdict = `${topCat.name} led your ${formatShortMonth(target)} spending at ${topCat.pct}% across ${currRows.length} entries.`;
     }
@@ -1570,17 +1492,29 @@ export default function App() {
       noSpendDays,
       trackedDays,
       peakDay,
-      underBudgetCount,
-      budgetedCount,
+      activeCatCount,
       verdict,
     };
-  }, [activeWrappedMonth, expenses, monthlyIncome, budgets, currentMonthStr, currentDayNum, currencySymbol]);
+  }, [activeWrappedMonth, expenses, monthlyIncome, currentMonthStr, currentDayNum, currencySymbol]);
 
   const catColors = darkMode ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
   const fixedUnpaidCount = fixedExpenses.filter((b) => !b.paid).length;
   const fixedRemainingAmt = fixedExpenses
     .filter((b) => !b.paid)
     .reduce((s, b) => s + Number(b.amount || 0), 0);
+  const sortedFixedExpenses = useMemo(
+    () =>
+      [...fixedExpenses].sort(
+        (a, b) =>
+          Number(Boolean(a.paid)) - Number(Boolean(b.paid)) ||
+          (a.dueDate || "").localeCompare(b.dueDate || "")
+      ),
+    [fixedExpenses]
+  );
+
+  const scrollToSection = (sectionId) => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const renderLedgerRow = (e) => {
     if (editingId === e.id) {
@@ -1695,7 +1629,7 @@ export default function App() {
             <h2>{authMode === "signup" ? "Create your account" : "Welcome back"}</h2>
             <p>
               {authMode === "signup"
-                ? "Sign up to track expenses, monthly fixed costs, and budgets across devices."
+                ? "Sign up to track expenses and monthly fixed costs across devices."
                 : "Sign in to view your ledger and spending pace."}
             </p>
 
@@ -1775,7 +1709,7 @@ export default function App() {
     <div className={`app ${darkMode ? "dark" : ""}`}>
       <ThreeBackground dark={darkMode} weather={activeWeather} />
       <div className="app-content">
-        {/* Strict 3-Zone Top Bar with 3 Clean Tabs */}
+        {/* Top Navigation Bar — 3-Zone Contract */}
         <nav className="topbar" aria-label="Primary navigation">
           <div className="brand-lockup">
             <img src="/favicon.svg?v=2" alt="" className="brand-icon" width="32" height="32" />
@@ -1784,21 +1718,15 @@ export default function App() {
             </span>
           </div>
 
-          <div className="nav-links" role="tablist">
+          <div className="nav-links">
             {[
-              { id: "overview", label: "Overview" },
-              { id: "ledger", label: "Ledger" },
-              { id: "budgets", label: "Fixed & Limits" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                className={`nav-link ${activeTab === tab.id ? "active" : ""}`}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                {tab.label}
+              { id: "pulse-section", label: "Pulse" },
+              { id: "ledger-section", label: "Ledger" },
+              { id: "fixed-expenses-section", label: "Fixed Bills" },
+              { id: "analytics-section", label: "Analytics" },
+            ].map((item) => (
+              <button key={item.id} type="button" className="nav-link" onClick={() => scrollToSection(item.id)}>
+                {item.label}
               </button>
             ))}
           </div>
@@ -1945,146 +1873,154 @@ export default function App() {
           </div>
         )}
 
-        {(overBudgetCats.length > 0 || (balance < 0 && monthlyIncome > 0)) && expenses.length > 0 && (
-          <div className={`alert-banner ${balance < 0 ? "danger" : ""}`}>
+        {balance < 0 && monthlyIncome > 0 && expenses.length > 0 && (
+          <div className="alert-banner danger">
             <div className="alert-left">
               <AlertTriangle size={16} />
               <span>
-                {overBudgetCats.length > 0 ? `Over monthly limit in ${overBudgetCats.join(", ")}. ` : ""}
-                {balance < 0 ? `Spending exceeds income by ${currencySymbol}${Math.abs(balance).toFixed(2)}. ` : ""}
-                {projected > monthlyIncome && monthlyIncome > 0 ? `Pace projects ${currencySymbol}${projected.toLocaleString()} by month end.` : ""}
+                Spending exceeds income by {currencySymbol}
+                {Math.abs(balance).toFixed(2)}.
+                {projected > monthlyIncome ? ` Pace projects ${currencySymbol}${projected.toLocaleString()} by month end.` : ""}
               </span>
             </div>
-            <button type="button" className="ghost-btn" onClick={() => setActiveTab("budgets")}>
-              Review Limits
+            <button type="button" className="ghost-btn" onClick={() => scrollToSection("ledger-section")}>
+              View Ledger
             </button>
           </div>
         )}
 
-        {/* TAB 1: OVERVIEW */}
-        {activeTab === "overview" && (
-          <div key="overview" className="tab-stage">
-            <div className="stats-grid">
-              <div className="card stat">
-                <div className="stat-top">
-                  <span className="stat-label">Monthly Income</span>
-                  <div className="stat-icon income">
-                    <Wallet size={17} />
-                  </div>
-                </div>
-                <strong>
+        {/* PRIORITY ZONE 1: CASHFLOW PULSE & QUICK LOG */}
+        <section id="pulse-section" className="priority-deck" aria-label="Priority cashflow pulse and quick expense entry">
+          <div className="card priority-pulse-card">
+            <div className="pulse-top">
+              <div>
+                <span className="pulse-kicker">Balance Left</span>
+                <div className={`pulse-balance num ${balance < 0 ? "danger" : ""}`}>
+                  {balance < 0 ? "-" : ""}
                   {currencySymbol}
-                  {animatedIncome.toFixed(2)}
-                </strong>
-                <span className="stat-note">
-                  {monthlyIncome > 0 ? `${currencySymbol}${(monthlyIncome / daysInMonth).toFixed(2)} / day budget` : "Set income above"}
-                </span>
+                  {Math.abs(animatedBalance).toFixed(2)}
+                </div>
               </div>
-
-              <div className="card stat">
-                <div className="stat-top">
-                  <span className="stat-label">{monthFilter === "All" ? "Spent This Month" : "Total Spent"}</span>
-                  <div className="stat-icon spent">
-                    <TrendingDown size={17} />
-                  </div>
-                </div>
-                <strong>
-                  {currencySymbol}
-                  {animatedTotal.toFixed(2)}
-                </strong>
-                {monthlyIncome > 0 && (
-                  <div className="stat-meter" aria-hidden="true">
-                    <div
-                      className={`stat-meter-fill ${rawSpentPct > 100 ? "over" : rawSpentPct > 80 ? "warn" : ""}`}
-                      style={{ width: `${Math.min(100, rawSpentPct)}%` }}
-                    />
-                  </div>
-                )}
-                <span className="stat-note">
-                  {monthFilter === "All"
-                    ? `All-time: ${currencySymbol}${allTimeTotal.toFixed(0)} · ${expenses.length} ${expenses.length === 1 ? "entry" : "entries"}`
-                    : monthlyIncome > 0
-                      ? `${rawSpentPct}% of income · ${activeMonthExpenses.length} ${activeMonthExpenses.length === 1 ? "entry" : "entries"}`
-                      : `${activeMonthExpenses.length} ${activeMonthExpenses.length === 1 ? "entry" : "entries"} · ${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
-                </span>
-              </div>
-
-              <div className="card stat">
-                <div className="stat-top">
-                  <span className="stat-label">Balance Left</span>
-                  <div className="stat-icon balance">
-                    <TrendingUp size={17} />
-                  </div>
-                </div>
-                <strong className={balance < 0 ? "danger" : "good"}>
-                  {currencySymbol}
-                  {animatedBalance.toFixed(2)}
-                </strong>
-                <span className="stat-note">
+              <div className="pulse-status">
+                <strong className={`num ${balance < 0 ? "danger" : "good"}`}>
                   {balance < 0
                     ? "Over monthly income"
                     : monthlyIncome > 0
-                      ? `Safe ${currencySymbol}${safePerDay.toFixed(2)} / day`
+                      ? `${currencySymbol}${safePerDay.toFixed(2)} / day safe`
                       : "Available funds"}
-                </span>
-              </div>
-
-              <div className="card stat">
-                <div className="stat-top">
-                  <span className="stat-label">Savings</span>
-                  <div className="stat-icon savings">
-                    <PiggyBank size={17} />
-                  </div>
-                </div>
-                <strong>
-                  {currencySymbol}
-                  {animatedSavings.toFixed(2)}
                 </strong>
-                <span className="stat-note">
-                  {savingsGoal > 0 ? `${savingsPct}% of ${currencySymbol}${savingsGoal} goal` : "No goal set"}
+                <span className="card-sub">
+                  {daysLeft} days left ·{" "}
+                  {monthlyIncome > 0 ? `${rawSpentPct}% of income spent` : `${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
                 </span>
               </div>
             </div>
 
-            <div className="card quick-add-card">
-              <div className="card-head" style={{ marginBottom: 14 }}>
-                <div>
-                  <h2>
-                    <Zap size={16} style={{ verticalAlign: "-2px", marginRight: 6, color: "var(--accent)" }} />
-                    Quick Add Expense
-                  </h2>
+            {monthlyIncome > 0 && (
+              <div className="pulse-meter-wrap">
+                <div className="stat-meter" aria-hidden="true">
+                  <div
+                    className={`stat-meter-fill ${rawSpentPct > 100 ? "over" : rawSpentPct > 80 ? "warn" : ""}`}
+                    style={{ width: `${Math.min(100, rawSpentPct)}%` }}
+                  />
                 </div>
+              </div>
+            )}
+
+            <div className="pulse-metrics">
+              <div className="pulse-metric">
+                <span className="pulse-metric-label">Monthly Income</span>
+                <strong className="num">
+                  {currencySymbol}
+                  {animatedIncome.toFixed(2)}
+                </strong>
+                <span className="pulse-metric-sub">
+                  {monthlyIncome > 0 ? `${currencySymbol}${(monthlyIncome / daysInMonth).toFixed(2)} / day` : "Set income above"}
+                </span>
+              </div>
+
+              <div className="pulse-metric">
+                <span className="pulse-metric-label">{monthFilter === "All" ? "Spent This Month" : "Total Spent"}</span>
+                <strong className="num">
+                  {currencySymbol}
+                  {animatedTotal.toFixed(2)}
+                </strong>
+                <span className="pulse-metric-sub">
+                  {monthFilter === "All"
+                    ? `All-time ${currencySymbol}${allTimeTotal.toFixed(0)}`
+                    : `${activeMonthExpenses.length} ${activeMonthExpenses.length === 1 ? "entry" : "entries"}`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className="pulse-metric pulse-metric-btn"
+                onClick={() => scrollToSection("fixed-expenses-section")}
+                title="Jump to Monthly Fixed Expenses"
+              >
+                <span className="pulse-metric-label">Fixed Remaining</span>
+                <strong className={`num ${fixedUnpaidCount > 0 ? "warn" : "good"}`}>
+                  {currencySymbol}
+                  {fixedRemainingAmt.toFixed(2)}
+                </strong>
+                <span className="pulse-metric-sub">
+                  {fixedUnpaidCount > 0 ? `${fixedUnpaidCount} unpaid due` : "All bills paid"}
+                </span>
+              </button>
+
+              <div className="pulse-metric">
+                <span className="pulse-metric-label">Savings</span>
+                <strong className="num">
+                  {currencySymbol}
+                  {animatedSavings.toFixed(2)}
+                </strong>
+                <span className="pulse-metric-sub">
+                  {savingsGoal > 0 ? `${savingsPct}% of ${currencySymbol}${savingsGoal}` : "No goal set"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="card quick-add-card">
+            <div className="card-head" style={{ marginBottom: 14 }}>
+              <div>
+                <h2>Quick Log Expense</h2>
                 <span className="card-sub">Logs immediately for {todayStr}</span>
               </div>
-              <form onSubmit={handleQuickAdd} className="quick-form">
-                <input
-                  type="number"
-                  step="0.01"
-                  value={quickAmount}
-                  onChange={(e) => setQuickAmount(e.target.value)}
-                  placeholder={`Amount (${currencySymbol})`}
-                  required
-                />
-                <input
-                  value={quickTitle}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setQuickTitle(val);
-                    if (!val.trim()) {
-                      setQuickCatTouched(false);
+            </div>
+
+            <form onSubmit={handleQuickAdd} className="quick-form">
+              <input
+                type="number"
+                step="0.01"
+                value={quickAmount}
+                onChange={(e) => setQuickAmount(e.target.value)}
+                placeholder={`Amount (${currencySymbol})`}
+                aria-label="Expense amount"
+                required
+              />
+              <input
+                value={quickTitle}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQuickTitle(val);
+                  if (!val.trim()) {
+                    setQuickCatTouched(false);
+                    setQuickAutoSuggested(false);
+                  } else if (!quickCatTouched) {
+                    const suggested = suggestCategoryFromTitle(val);
+                    if (suggested) {
+                      setQuickCategory(suggested);
+                      setQuickAutoSuggested(true);
+                    } else {
                       setQuickAutoSuggested(false);
-                    } else if (!quickCatTouched) {
-                      const suggested = suggestCategoryFromTitle(val);
-                      if (suggested) {
-                        setQuickCategory(suggested);
-                        setQuickAutoSuggested(true);
-                      } else {
-                        setQuickAutoSuggested(false);
-                      }
                     }
-                  }}
-                  placeholder="Description (e.g. Groceries, Rent, Coffee)"
-                />
+                  }
+                }}
+                placeholder="Description (e.g. Groceries, Rent, Coffee)"
+                aria-label="Expense description"
+              />
+              <div className="quick-form-actions">
                 <select
                   value={quickCategory}
                   onChange={(e) => {
@@ -2093,470 +2029,424 @@ export default function App() {
                     setQuickAutoSuggested(false);
                   }}
                   title={quickAutoSuggested ? "Auto-suggested from description" : "Select category"}
+                  aria-label="Expense category"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c}>{c}</option>
                   ))}
                 </select>
-                <select value={quickFreq} onChange={(e) => setQuickFreq(e.target.value)}>
-                  {FREQUENCIES.map((f) => (
-                    <option key={f}>{f}</option>
-                  ))}
-                </select>
+                <button
+                  type="button"
+                  aria-pressed={quickIsFixed}
+                  className={`ghost-btn fixed-toggle-btn ${quickIsFixed ? "active" : ""}`}
+                  onClick={() => setQuickIsFixed((v) => !v)}
+                  title="Label this expense as a Fixed recurring cost"
+                >
+                  {quickIsFixed ? <Check size={14} /> : <Repeat size={14} />}
+                  <span>Fixed</span>
+                </button>
                 <button type="submit">
                   <Plus size={16} />
                   <span>Add Entry</span>
                 </button>
-              </form>
-            </div>
-
-            <div className="charts-grid">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Spending Pace &amp; Cashflow</h3>
-                    <span className="card-sub">
-                      {chartView === "daily" ? `Cumulative spend vs daily pace (${formatShortMonth(activeMonth)})` : "6-month income vs total spend"}
-                    </span>
-                  </div>
-                  <div className="segmented" role="group" aria-label="Chart range">
-                    <button type="button" className={`seg-btn ${chartView === "daily" ? "active" : ""}`} onClick={() => setChartView("daily")}>
-                      Daily Pace
-                    </button>
-                    <button type="button" className={`seg-btn ${chartView === "monthly" ? "active" : ""}`} onClick={() => setChartView("monthly")}>
-                      6 Months
-                    </button>
-                  </div>
-                </div>
-
-                {expenses.length === 0 ? (
-                  <div className="empty-state" style={{ padding: "48px 16px" }}>
-                    <p>Log your first expense to chart your cashflow pace.</p>
-                    <button type="button" onClick={openAddModal}>
-                      <Plus size={15} />
-                      <span>Log First Expense</span>
-                    </button>
-                  </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height={260}>
-                    <AreaChart data={chartView === "daily" ? dailySeries : sixMonthSeries} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="spentGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.34} />
-                          <stop offset="100%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={18} />
-                      <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(v) => `${currencySymbol}${v}`} />
-                      <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
-                      {monthlyIncome > 0 && (
-                        <Area
-                          type="monotone"
-                          dataKey={chartView === "daily" ? "Pace" : "Income"}
-                          stroke={darkMode ? "#4ade80" : "#15803d"}
-                          strokeDasharray="4 4"
-                          strokeWidth={2}
-                          fill="transparent"
-                          dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 3 } : false}
-                        />
-                      )}
-                      <Area
-                        type="monotone"
-                        dataKey="Spent"
-                        stroke={darkMode ? "#dfc188" : "#9a7437"}
-                        strokeWidth={2.5}
-                        fill="url(#spentGrad)"
-                        dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 4, strokeWidth: 2 } : false}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                )}
               </div>
+            </form>
 
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Category Mix</h3>
-                    <span className="card-sub">Select a category to spotlight</span>
-                  </div>
-                  {categoryFilter !== "All" && (
-                    <button type="button" className="ghost-btn" style={{ minHeight: 30, padding: "4px 10px", fontSize: 12 }} onClick={() => setCategoryFilter("All")}>
-                      Clear filter
-                    </button>
-                  )}
-                </div>
-
-                {byCategory.length === 0 ? (
-                  <div className="empty-state" style={{ padding: "48px 16px" }}>
-                    <p>Category shares will appear once you add transactions.</p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="donut-wrap">
-                      <div style={{ width: 165, height: 165 }}>
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie data={byCategory} dataKey="value" nameKey="name" innerRadius={46} outerRadius={72} paddingAngle={2}>
-                              {byCategory.map((entry, idx) => (
-                                <Cell
-                                  key={entry.name}
-                                  fill={catColors[CATEGORIES.indexOf(entry.name) >= 0 ? CATEGORIES.indexOf(entry.name) : idx % catColors.length]}
-                                  opacity={categoryFilter === "All" || categoryFilter === entry.name ? 1 : 0.3}
-                                />
-                              ))}
-                            </Pie>
-                            <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      </div>
-
-                      <div className="cat-breakdown">
-                        {byCategory.map((entry, idx) => {
-                          const pct = monthTotal > 0 ? Math.round((entry.value / monthTotal) * 100) : 0;
-                          const color = catColors[CATEGORIES.indexOf(entry.name) >= 0 ? CATEGORIES.indexOf(entry.name) : idx % catColors.length];
-                          return (
-                            <button
-                              key={entry.name}
-                              type="button"
-                              className="cat-row"
-                              onClick={() => setCategoryFilter(categoryFilter === entry.name ? "All" : entry.name)}
-                              style={{
-                                outline: categoryFilter === entry.name ? "1px solid var(--accent)" : "none",
-                              }}
-                            >
-                              <span className="cat-row-left">
-                                <span className="swatch" style={{ background: color }} />
-                                <span>{entry.name}</span>
-                              </span>
-                              <span className="cat-row-right">
-                                {currencySymbol}
-                                {entry.value.toFixed(0)} · {pct}%
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {spotlightStats && (
-                      <div className="cat-spotlight">
-                        <span>
-                          <strong>{spotlightStats.name}</strong> · {spotlightStats.count} {spotlightStats.count === 1 ? "entry" : "entries"} · Avg{" "}
-                          <span className="num">
-                            {currencySymbol}
-                            {spotlightStats.avg.toFixed(2)}
-                          </span>
-                        </span>
-                        {spotlightStats.remaining !== null && (
-                          <span className={`num ${spotlightStats.remaining < 0 ? "danger" : "good"}`}>
-                            {spotlightStats.remaining >= 0
-                              ? `${currencySymbol}${spotlightStats.remaining.toFixed(0)} left`
-                              : `${currencySymbol}${Math.abs(spotlightStats.remaining).toFixed(0)} over`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
+            <p className="quick-form-note">
+              {quickIsFixed
+                ? "Marked as Fixed recurring — counts toward fixed bills and auto-matches monthly items."
+                : "Toggle Fixed for rent, bills, or subscriptions. Category auto-suggests as you type."}
+            </p>
           </div>
-        )}
+        </section>
 
-        {/* TAB 2: LEDGER */}
-        {activeTab === "ledger" && (
-          <div key="ledger" className="tab-stage">
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <h2>Transaction Ledger</h2>
-                  <span className="card-sub">
-                    Showing {filtered.length} {filtered.length === 1 ? "entry" : "entries"} · Total{" "}
-                    <span className="num">
-                      {currencySymbol}
-                      {filteredTotal.toFixed(2)}
-                    </span>
+        {/* PRIORITY ZONE 2: TRANSACTION LEDGER & MONTHLY FIXED BILLS */}
+        <section className="operations-grid" aria-label="Transactions and monthly fixed obligations">
+          <div id="ledger-section" className="card">
+            <div className="card-head">
+              <div>
+                <h2>Transaction Ledger</h2>
+                <span className="card-sub">
+                  Showing {filtered.length} {filtered.length === 1 ? "entry" : "entries"} · Total{" "}
+                  <span className="num">
+                    {currencySymbol}
+                    {filteredTotal.toFixed(2)}
                   </span>
-                </div>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <button type="button" onClick={openAddModal}>
-                    <Plus size={15} />
-                    <span>New Expense</span>
-                  </button>
-                </div>
+                </span>
               </div>
+              <button type="button" className="ghost-btn" onClick={openAddModal}>
+                <Plus size={15} />
+                <span>New Expense</span>
+              </button>
+            </div>
 
-              <div className="ledger-toolbar">
-                <div className="search-box">
-                  <Search size={15} />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search description or category..."
-                  />
-                </div>
-                <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-                  <option value="All">All categories</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-                  <option value="All">All types</option>
-                  <option value="Fixed">Fixed recurring</option>
-                  <option value="Flexible">Flexible one-time</option>
-                </select>
-                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="highest">Highest amount</option>
-                  <option value="lowest">Lowest amount</option>
-                </select>
-                {(search || categoryFilter !== "All" || typeFilter !== "All") && (
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    onClick={() => {
-                      setSearch("");
-                      setCategoryFilter("All");
-                      setTypeFilter("All");
-                    }}
-                  >
-                    <X size={14} />
-                    <span>Clear</span>
-                  </button>
-                )}
+            <div className="ledger-toolbar">
+              <div className="search-box">
+                <Search size={15} />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search description or category..."
+                />
               </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <div className="budget-item-head" style={{ marginBottom: 4 }}>
-                  <span className="card-sub">
-                    Fixed Recurring ({ledgerRatio.fixedPct}% · {currencySymbol}
-                    {fixedTotal.toFixed(2)})
-                  </span>
-                  <span className="card-sub">
-                    Flexible One-Time ({ledgerRatio.flexPct}% · {currencySymbol}
-                    {flexTotal.toFixed(2)})
-                  </span>
-                </div>
-                <div className="ratio-track" aria-label="Fixed vs flexible spending split">
-                  <div className="ratio-fixed" style={{ width: `${ledgerRatio.fixedPct}%` }} />
-                  <div className="ratio-flex" style={{ width: `${ledgerRatio.flexPct}%` }} />
-                </div>
-              </div>
-
-              {dataLoading ? (
-                <div>
-                  <div className="skeleton-line" />
-                  <div className="skeleton-line" />
-                  <div className="skeleton-line" />
-                </div>
-              ) : filtered.length === 0 ? (
-                <div className="empty-state">
-                  <p>No transactions match the current search or period filter.</p>
-                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
-                    {(search || categoryFilter !== "All" || typeFilter !== "All") && (
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        onClick={() => {
-                          setSearch("");
-                          setCategoryFilter("All");
-                          setTypeFilter("All");
-                        }}
-                      >
-                        <span>Clear Filters</span>
-                      </button>
-                    )}
-                    <button type="button" onClick={openAddModal}>
-                      <Plus size={15} />
-                      <span>Add Expense</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="ledger-list">{filtered.map(renderLedgerRow)}</div>
+              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="All">All categories</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                <option value="All">All types</option>
+                <option value="Fixed">Fixed recurring</option>
+                <option value="Flexible">Flexible one-time</option>
+              </select>
+              <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="highest">Highest amount</option>
+                <option value="lowest">Lowest amount</option>
+              </select>
+              {(search || categoryFilter !== "All" || typeFilter !== "All") && (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={() => {
+                    setSearch("");
+                    setCategoryFilter("All");
+                    setTypeFilter("All");
+                  }}
+                >
+                  <X size={14} />
+                  <span>Clear</span>
+                </button>
               )}
             </div>
-          </div>
-        )}
 
-        {/* TAB 3: FIXED & LIMITS */}
-        {activeTab === "budgets" && (
-          <div key="budgets" className="tab-stage">
-            <div className="two-col-grid">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h2>Monthly Fixed Expenses</h2>
-                    <span className="card-sub">
-                      {fixedUnpaidCount} unpaid ·{" "}
-                      <span className="num">
-                        {currencySymbol}
-                        {fixedRemainingAmt.toFixed(2)}
-                      </span>{" "}
-                      remaining · Auto-paid from ledger
-                    </span>
-                  </div>
-                </div>
+            <div style={{ marginBottom: 16 }}>
+              <div className="budget-item-head" style={{ marginBottom: 4 }}>
+                <span className="card-sub">
+                  Fixed Recurring ({ledgerRatio.fixedPct}% · {currencySymbol}
+                  {fixedTotal.toFixed(2)})
+                </span>
+                <span className="card-sub">
+                  Flexible One-Time ({ledgerRatio.flexPct}% · {currencySymbol}
+                  {flexTotal.toFixed(2)})
+                </span>
+              </div>
+              <div className="ratio-track" aria-label="Fixed vs flexible spending split">
+                <div className="ratio-fixed" style={{ width: `${ledgerRatio.fixedPct}%` }} />
+                <div className="ratio-flex" style={{ width: `${ledgerRatio.flexPct}%` }} />
+              </div>
+            </div>
 
-                <div className="preset-strip" aria-label="Quick fixed expense presets">
-                  {FIXED_EXPENSE_PRESETS.map((preset) => (
+            {dataLoading ? (
+              <div>
+                <div className="skeleton-line" />
+                <div className="skeleton-line" />
+                <div className="skeleton-line" />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="empty-state">
+                <p>No transactions match the current search or period filter.</p>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                  {(search || categoryFilter !== "All" || typeFilter !== "All") && (
                     <button
-                      key={preset.label}
                       type="button"
-                      className="preset-btn"
+                      className="ghost-btn"
                       onClick={() => {
-                        setFixedTitle(preset.value);
-                        fixedAmountRef.current?.focus();
+                        setSearch("");
+                        setCategoryFilter("All");
+                        setTypeFilter("All");
                       }}
                     >
-                      + {preset.label}
+                      <span>Clear Filters</span>
                     </button>
-                  ))}
-                </div>
-
-                <form onSubmit={addFixedExpense} className="bill-form">
-                  <input
-                    value={fixedTitle}
-                    onChange={(e) => setFixedTitle(e.target.value)}
-                    placeholder="Fixed expense (e.g. Rent, Transportation, Hydro)"
-                    required
-                  />
-                  <input
-                    ref={fixedAmountRef}
-                    type="number"
-                    step="0.01"
-                    value={fixedAmount}
-                    onChange={(e) => setFixedAmount(e.target.value)}
-                    placeholder={currencySymbol}
-                    required
-                  />
-                  <input type="date" value={fixedDue} onChange={(e) => setFixedDue(e.target.value)} required />
-                  <button type="submit">
+                  )}
+                  <button type="button" onClick={openAddModal}>
                     <Plus size={15} />
-                    <span>Add</span>
+                    <span>Add Expense</span>
                   </button>
-                </form>
+                </div>
+              </div>
+            ) : (
+              <div className="ledger-list">{filtered.map(renderLedgerRow)}</div>
+            )}
+          </div>
 
-                {fixedExpenses.length === 0 ? (
-                  <div className="empty-state">
-                    <p>
-                      Add your recurring monthly fixed expenses like Rent, Transportation, Internet, or Utilities.
-                      Matching entries in your ledger will automatically mark them Paid.
-                    </p>
-                  </div>
-                ) : (
-                  <div>
-                    {fixedExpenses.map((item) => {
-                      const matchedExp = findMatchingExpenseForFixed(item.title, activeMonthExpenses);
-                      const isOverdue = !item.paid && item.dueDate < todayStr;
-                      return (
-                        <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                            <button
-                              type="button"
-                              className={`bill-check ${item.paid ? "done" : ""}`}
-                              onClick={() => toggleFixedPaid(item)}
-                              aria-label={item.paid ? `Mark ${item.title} unpaid` : `Mark ${item.title} paid`}
-                            >
-                              {item.paid && <Check size={14} />}
-                            </button>
-                            <div style={{ minWidth: 0 }}>
-                              <strong className="bill-title" style={{ display: "block", fontSize: 14 }}>
-                                {item.title}
-                              </strong>
-                              <span
-                                className="mono"
-                                style={{
-                                  fontSize: 12,
-                                  color: item.paid ? "var(--good)" : isOverdue ? "var(--bad)" : "var(--ink-dim)",
-                                }}
-                              >
-                                {item.paid
-                                  ? matchedExp
-                                    ? `Paid · Matched "${matchedExp.title}"`
-                                    : `Paid · ${item.dueDate}`
-                                  : matchedExp
-                                    ? `Match found: "${matchedExp.title}"`
-                                    : `Cycle ${item.dueDate} · ${isOverdue ? "Past due" : "Unpaid"}`}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="row-actions">
-                            <strong className="row-amount">
-                              {currencySymbol}
-                              {Number(item.amount).toFixed(2)}
-                            </strong>
-                            {!item.paid && (
-                              <button
-                                type="button"
-                                className="ghost-btn"
-                                style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
-                                onClick={() => (matchedExp ? toggleFixedPaid(item) : recordFixedAsExpense(item))}
-                              >
-                                {matchedExp ? "Mark Paid" : "Log Paid"}
-                              </button>
-                            )}
-                            <button type="button" className="row-icon-btn del" onClick={() => deleteFixedExpense(item.id)} aria-label={`Delete ${item.title}`}>
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+          <div id="fixed-expenses-section" className="card">
+            <div className="card-head">
+              <div>
+                <h2>Monthly Fixed Expenses</h2>
+                <span className="card-sub">
+                  {fixedUnpaidCount} unpaid ·{" "}
+                  <span className="num">
+                    {currencySymbol}
+                    {fixedRemainingAmt.toFixed(2)}
+                  </span>{" "}
+                  remaining · Unpaid sorted first
+                </span>
+              </div>
+            </div>
+
+            <div className="preset-strip" aria-label="Quick fixed expense presets">
+              {FIXED_EXPENSE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="preset-btn"
+                  onClick={() => {
+                    setFixedTitle(preset.value);
+                    fixedAmountRef.current?.focus();
+                  }}
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={addFixedExpense} className="bill-form">
+              <input
+                value={fixedTitle}
+                onChange={(e) => setFixedTitle(e.target.value)}
+                placeholder="Fixed expense (e.g. Rent, Transportation, Hydro)"
+                required
+              />
+              <input
+                ref={fixedAmountRef}
+                type="number"
+                step="0.01"
+                value={fixedAmount}
+                onChange={(e) => setFixedAmount(e.target.value)}
+                placeholder={currencySymbol}
+                required
+              />
+              <input type="date" value={fixedDue} onChange={(e) => setFixedDue(e.target.value)} required />
+              <button type="submit">
+                <Plus size={15} />
+                <span>Add</span>
+              </button>
+            </form>
+
+            {sortedFixedExpenses.length === 0 ? (
+              <div className="empty-state">
+                <p>
+                  Add your recurring monthly fixed expenses like Rent, Transportation, Internet, or Utilities.
+                  Matching entries in your ledger will automatically mark them Paid.
+                </p>
+              </div>
+            ) : (
+              <div>
+                {sortedFixedExpenses.map((item) => {
+                  const matchedExp = findMatchingExpenseForFixed(item.title, activeMonthExpenses);
+                  const isOverdue = !item.paid && item.dueDate < todayStr;
+                  return (
+                    <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                        <button
+                          type="button"
+                          className={`bill-check ${item.paid ? "done" : ""}`}
+                          onClick={() => toggleFixedPaid(item)}
+                          aria-label={item.paid ? `Mark ${item.title} unpaid` : `Mark ${item.title} paid`}
+                        >
+                          {item.paid && <Check size={14} />}
+                        </button>
+                        <div style={{ minWidth: 0 }}>
+                          <strong className="bill-title" style={{ display: "block", fontSize: 14 }}>
+                            {item.title}
+                          </strong>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 12,
+                              color: item.paid ? "var(--good)" : isOverdue ? "var(--bad)" : "var(--ink-dim)",
+                            }}
+                          >
+                            {item.paid
+                              ? matchedExp
+                                ? `Paid · Matched "${matchedExp.title}"`
+                                : `Paid · ${item.dueDate}`
+                              : matchedExp
+                                ? `Match found: "${matchedExp.title}"`
+                                : `Cycle ${item.dueDate} · ${isOverdue ? "Past due" : "Unpaid"}`}
+                          </span>
                         </div>
+                      </div>
+                      <div className="row-actions">
+                        <strong className="row-amount">
+                          {currencySymbol}
+                          {Number(item.amount).toFixed(2)}
+                        </strong>
+                        {!item.paid && (
+                          <button
+                            type="button"
+                            className="ghost-btn"
+                            style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
+                            onClick={() => (matchedExp ? toggleFixedPaid(item) : recordFixedAsExpense(item))}
+                          >
+                            {matchedExp ? "Mark Paid" : "Log Paid"}
+                          </button>
+                        )}
+                        <button type="button" className="row-icon-btn del" onClick={() => deleteFixedExpense(item.id)} aria-label={`Delete ${item.title}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* ZONE 3: SPENDING PACE & CATEGORY ANALYTICS */}
+        <section id="analytics-section" className="charts-grid" aria-label="Spending pace and category analytics">
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h3>Spending Pace &amp; Cashflow</h3>
+                <span className="card-sub">
+                  {chartView === "daily" ? `Cumulative spend vs daily pace (${formatShortMonth(activeMonth)})` : "6-month income vs total spend"}
+                </span>
+              </div>
+              <div className="segmented" role="group" aria-label="Chart range">
+                <button type="button" className={`seg-btn ${chartView === "daily" ? "active" : ""}`} onClick={() => setChartView("daily")}>
+                  Daily Pace
+                </button>
+                <button type="button" className={`seg-btn ${chartView === "monthly" ? "active" : ""}`} onClick={() => setChartView("monthly")}>
+                  6 Months
+                </button>
+              </div>
+            </div>
+
+            {expenses.length === 0 ? (
+              <div className="empty-state" style={{ padding: "48px 16px" }}>
+                <p>Log your first expense to chart your cashflow pace.</p>
+                <button type="button" onClick={openAddModal}>
+                  <Plus size={15} />
+                  <span>Log First Expense</span>
+                </button>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260}>
+                <AreaChart data={chartView === "daily" ? dailySeries : sixMonthSeries} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="spentGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.34} />
+                      <stop offset="100%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={18} />
+                  <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(v) => `${currencySymbol}${v}`} />
+                  <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
+                  {monthlyIncome > 0 && (
+                    <Area
+                      type="monotone"
+                      dataKey={chartView === "daily" ? "Pace" : "Income"}
+                      stroke={darkMode ? "#4ade80" : "#15803d"}
+                      strokeDasharray="4 4"
+                      strokeWidth={2}
+                      fill="transparent"
+                      dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 3 } : false}
+                    />
+                  )}
+                  <Area
+                    type="monotone"
+                    dataKey="Spent"
+                    stroke={darkMode ? "#dfc188" : "#9a7437"}
+                    strokeWidth={2.5}
+                    fill="url(#spentGrad)"
+                    dot={(chartView === "daily" ? dailySeries : sixMonthSeries).length <= 2 ? { r: 4, strokeWidth: 2 } : false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h3>Category Mix</h3>
+                <span className="card-sub">Select a category to filter ledger</span>
+              </div>
+              {categoryFilter !== "All" && (
+                <button type="button" className="ghost-btn" style={{ minHeight: 30, padding: "4px 10px", fontSize: 12 }} onClick={() => setCategoryFilter("All")}>
+                  Clear filter
+                </button>
+              )}
+            </div>
+
+            {byCategory.length === 0 ? (
+              <div className="empty-state" style={{ padding: "48px 16px" }}>
+                <p>Category shares will appear once you add transactions.</p>
+              </div>
+            ) : (
+              <>
+                <div className="donut-wrap">
+                  <div style={{ width: 165, height: 165 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie data={byCategory} dataKey="value" nameKey="name" innerRadius={46} outerRadius={72} paddingAngle={2}>
+                          {byCategory.map((entry, idx) => (
+                            <Cell
+                              key={entry.name}
+                              fill={catColors[CATEGORIES.indexOf(entry.name) >= 0 ? CATEGORIES.indexOf(entry.name) : idx % catColors.length]}
+                              opacity={categoryFilter === "All" || categoryFilter === entry.name ? 1 : 0.3}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="cat-breakdown">
+                    {byCategory.map((entry, idx) => {
+                      const pct = monthTotal > 0 ? Math.round((entry.value / monthTotal) * 100) : 0;
+                      const color = catColors[CATEGORIES.indexOf(entry.name) >= 0 ? CATEGORIES.indexOf(entry.name) : idx % catColors.length];
+                      return (
+                        <button
+                          key={entry.name}
+                          type="button"
+                          className="cat-row"
+                          onClick={() => setCategoryFilter(categoryFilter === entry.name ? "All" : entry.name)}
+                          style={{
+                            outline: categoryFilter === entry.name ? "1px solid var(--accent)" : "none",
+                          }}
+                        >
+                          <span className="cat-row-left">
+                            <span className="swatch" style={{ background: color }} />
+                            <span>{entry.name}</span>
+                          </span>
+                          <span className="cat-row-right">
+                            {currencySymbol}
+                            {entry.value.toFixed(0)} · {pct}%
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h2>Category Spending Limits</h2>
-                    <span className="card-sub">Monthly spending caps per category ({formatShortMonth(activeMonth)})</span>
+                {spotlightStats && (
+                  <div className="cat-spotlight">
+                    <span>
+                      <strong>{spotlightStats.name}</strong> · {spotlightStats.count} {spotlightStats.count === 1 ? "entry" : "entries"} · Avg{" "}
+                      <span className="num">
+                        {currencySymbol}
+                        {spotlightStats.avg.toFixed(2)}
+                      </span>
+                    </span>
+                    <span className="num">
+                      Total {currencySymbol}
+                      {spotlightStats.sum.toFixed(2)}
+                    </span>
                   </div>
-                </div>
-                <div>
-                  {CATEGORIES.map((cat) => {
-                    const spent = activeByCategory[cat] || 0;
-                    const limit = budgets[cat] || 0;
-                    const pct = limit > 0 ? Math.min(Math.round((spent / limit) * 100), 100) : 0;
-                    const state = limit > 0 && spent > limit ? "over" : limit > 0 && spent >= limit * 0.8 ? "warn" : "ok";
-                    return (
-                      <div key={cat} className="budget-editor-row">
-                        <div>
-                          <strong style={{ display: "block", fontSize: 14 }}>{cat}</strong>
-                          <span className={`num ${state === "over" ? "danger" : state === "warn" ? "warn" : "good"}`} style={{ fontSize: 12 }}>
-                            {currencySymbol}
-                            {spent.toFixed(0)} spent
-                          </span>
-                        </div>
-                        <div>
-                          <div className="budget-track">
-                            <div className={`budget-fill ${state === "over" ? "over" : state === "warn" ? "warn" : ""}`} style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="budget-status-text">
-                            {limit > 0 ? `${pct}% used${state === "over" ? " · Over limit" : state === "warn" ? " · Near cap" : ""}` : "No cap set"}
-                          </span>
-                        </div>
-                        <input
-                          type="number"
-                          min="0"
-                          step="10"
-                          aria-label={`${cat} monthly budget`}
-                          value={limit}
-                          onChange={(e) => updateBudgetLimit(cat, e.target.value)}
-                          className="mono"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+                )}
+              </>
+            )}
           </div>
-        )}
+        </section>
 
         {/* MODAL: SETTINGS & PREFERENCES */}
         {showSettingsModal && (
@@ -2829,7 +2719,7 @@ export default function App() {
                   <span className="wrapped-tile-sub">
                     {wrappedStats.biggestDrop
                       ? `Cut ${wrappedStats.biggestDrop.name} by ${currencySymbol}${wrappedStats.biggestDrop.saved.toFixed(0)}`
-                      : `${wrappedStats.underBudgetCount}/${wrappedStats.budgetedCount} categories on budget`}
+                      : `${wrappedStats.entryCount} ${wrappedStats.entryCount === 1 ? "entry" : "entries"} across ${wrappedStats.activeCatCount} categories`}
                   </span>
                 </div>
 
@@ -2854,7 +2744,7 @@ export default function App() {
                   className="ghost-btn"
                   onClick={() => {
                     setShowWrappedModal(false);
-                    setActiveTab("ledger");
+                    document.getElementById("ledger-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }}
                 >
                   <span>View Ledger</span>
