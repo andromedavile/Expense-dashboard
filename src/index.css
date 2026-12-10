@@ -945,6 +945,33 @@ select:focus {
   border-top: none;
 }
 
+.preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.preset-btn {
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface-subtle);
+  border: 1px solid var(--stroke);
+  color: var(--ink-dim);
+}
+
+.preset-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+  background: var(--accent-tint);
+  transform: none;
+  opacity: 1;
+}
+
 .bill-form {
   display: grid;
   grid-template-columns: 1.4fr 100px 142px auto;
@@ -980,6 +1007,12 @@ select:focus {
 .bill-check.done {
   background: var(--good-tint);
   border-color: var(--good);
+}
+
+.modal-divider {
+  border: none;
+  border-top: 1px solid var(--stroke);
+  margin: 18px 0;
 }
 
 /* --- EMPTY & SKELETON STATES --- */

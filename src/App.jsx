@@ -34,10 +34,7 @@ import {
   Pencil,
   Check,
   X,
-  Calendar,
-  ArrowRight,
-  RotateCcw,
-  SlidersHorizontal,
+  Settings,
   CloudRain,
   CloudSnow,
   Wind,
@@ -46,7 +43,12 @@ import {
   MapPin,
   Sparkles,
 } from "lucide-react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { classifyMerchantWithLexicon, normalizeMerchantKey, LEXICON_WORD_COUNT } from "./englishCategoryLexicon.js";
 import ThreeBackground from "./ThreeBackground.jsx";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const CATEGORIES = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
 const FREQUENCIES = ["One-time", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
@@ -59,8 +61,17 @@ const DEFAULT_BUDGETS = {
   Other: 150,
 };
 
-const CAT_COLORS_DARK = ["#38bdf8", "#34d399", "#fbbf24", "#a78bfa", "#fb7185", "#94a3b8"];
-const CAT_COLORS_LIGHT = ["#0284c7", "#059669", "#d97706", "#7c3aed", "#e11d48", "#475569"];
+const FIXED_EXPENSE_PRESETS = [
+  { label: "Rent", value: "Monthly Rent" },
+  { label: "Transportation", value: "Transportation" },
+  { label: "Utilities", value: "Utilities & Hydro" },
+  { label: "Internet", value: "Internet" },
+  { label: "Phone", value: "Phone Plan" },
+  { label: "Insurance", value: "Insurance" },
+];
+
+const CAT_COLORS_DARK = ["#dfc188", "#4ade80", "#60a5fa", "#c084fc", "#fb7185", "#94a3b8"];
+const CAT_COLORS_LIGHT = ["#9a7437", "#15803d", "#1d4ed8", "#7c3aed", "#be123c", "#64748b"];
 
 const CURRENCIES = [
   { code: "CAD", symbol: "C$", label: "Canadian Dollar" },
@@ -200,6 +211,10 @@ const WEATHER_PRESETS = {
   },
 };
 
+function isSnowCode(code) {
+  return [71, 73, 75, 77, 85, 86].includes(code);
+}
+
 function mapWeatherState(cur) {
   if (!cur) return DEFAULT_LIVE_WEATHER;
   const code = Number(cur.weather_code ?? 0);
@@ -224,7 +239,7 @@ function mapWeatherState(cur) {
     rainIntensity = 1.0;
     fogIntensity = 0.45;
     label = "Thunderstorm";
-  } else if (SnowCode(code) || snowCm > 0.05) {
+  } else if (isSnowCode(code) || snowCm > 0.05) {
     snowIntensity = snowCm > 0.8 || code === 75 || code === 86 ? 0.95 : code === 71 || code === 85 ? 0.5 : 0.72;
     fogIntensity = 0.36;
     label = snowIntensity > 0.8 ? "Heavy Snow" : "Snow";
@@ -265,10 +280,6 @@ function mapWeatherState(cur) {
   };
 }
 
-function SnowCode(code) {
-  return [71, 73, 75, 77, 85, 86].includes(code);
-}
-
 function describeSwanWeatherEffect(w) {
   if (!w) return "Swans glide calmly across mirror-still water.";
   if (w.stormIntensity > 0.4) return "Swans huddle in sheltered water, tucking wings low against gusts and heavy rain.";
@@ -289,43 +300,65 @@ function WeatherIcon({ weather, dark, size = 14 }) {
   return dark && weather.sunIntensity < 0.2 ? <Moon size={size} /> : <Sun size={size} />;
 }
 
-const MERCHANT_CATEGORY_RULES = [
-  { cat: "Housing", keys: ["rent", "mortgage", "landlord", "hydro", "electric", "enbridge", "water bill", "internet", "rogers", "bell ", "telus", "fido", "comcast", "verizon", "utility", "hoa", "strata", "property tax"] },
-  { cat: "Transport", keys: ["uber", "lyft", "presto", "ttc", "transit", "metro", "subway", "shell", "esso", "petro", "chevron", "exxon", "bp ", "fuel", "gas station", "parking", "impark", "airlines", "air canada", "westjet", "delta", "united", "rail", "via rail", "taxi", "cab"] },
-  { cat: "Food", keys: ["mcdonald", "tim hortons", "starbucks", "loblaws", "no frills", "metro ", "sobeys", "freshco", "farm boy", "trader joe", "whole foods", "wal-mart", "walmart", "costco", "dollarama", "doordash", "ubereats", "skip", "instacart", "chipotle", "sweetgreen", "panera", "bakery", "cafe", "coffee", "pizza", "sushi", "grocery", "supermarket", "restaurant", "diner", "fox", "food"] },
-  { cat: "Entertainment", keys: ["netflix", "spotify", "apple music", "disney", "hulu", "max ", "prime video", "youtube", "steam", "playstation", "xbox", "nintendo", "cinema", "cineplex", "amc", "theater", "theatre", "concert", "ticketmaster", "twitch"] },
-  { cat: "Shopping", keys: ["amazon", "target", "ikea", "best buy", "apple.com", "nike", "zara", "uniqlo", "sephora", "shoppers drug", "canadian tire", "home depot", "winners", "marshalls", "nordstrom", "clothing", "apparel", "store"] },
-];
+function readMerchantRules(userId) {
+  try {
+    const raw = localStorage.getItem(`cf_merchant_rules_${userId || "guest"}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
-function autoCategorizeExpense(title, rawCategory) {
+function writeMerchantRules(userId, rules) {
+  try {
+    localStorage.setItem(`cf_merchant_rules_${userId || "guest"}`, JSON.stringify(rules || {}));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function autoCategorizeExpense(title, rawCategory, learnedRules = {}) {
   const cleanRaw = String(rawCategory || "").trim();
   const exact = CATEGORIES.find((c) => c.toLowerCase() === cleanRaw.toLowerCase());
-  if (exact) return { category: exact, autoDetected: false };
+  if (exact) return { category: exact, autoDetected: false, matchSource: "csv", matchedTerm: null };
+
+  const merchantKey = normalizeMerchantKey(title);
+  if (merchantKey && learnedRules && typeof learnedRules === "object") {
+    const learnedCat = learnedRules[merchantKey];
+    if (learnedCat && CATEGORIES.includes(learnedCat)) {
+      return { category: learnedCat, autoDetected: true, matchSource: "learned", matchedTerm: merchantKey };
+    }
+  }
 
   const rawLower = cleanRaw.toLowerCase();
   if (rawLower.includes("grocer") || rawLower.includes("dining") || rawLower.includes("restaurant") || rawLower.includes("food")) {
-    return { category: "Food", autoDetected: true };
+    return { category: "Food", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
   }
-  if (rawLower.includes("travel") || rawLower.includes("auto") || rawLower.includes("gas") || rawLower.includes("transit")) {
-    return { category: "Transport", autoDetected: true };
+  if (rawLower.includes("travel") || rawLower.includes("auto") || rawLower.includes("gas") || rawLower.includes("transit") || rawLower.includes("transport")) {
+    return { category: "Transport", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
   }
   if (rawLower.includes("home") || rawLower.includes("util") || rawLower.includes("bill") || rawLower.includes("rent")) {
-    return { category: "Housing", autoDetected: true };
+    return { category: "Housing", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
   }
   if (rawLower.includes("entertain") || rawLower.includes("stream") || rawLower.includes("media")) {
-    return { category: "Entertainment", autoDetected: true };
+    return { category: "Entertainment", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
   }
   if (rawLower.includes("shop") || rawLower.includes("retail") || rawLower.includes("merch")) {
-    return { category: "Shopping", autoDetected: true };
+    return { category: "Shopping", autoDetected: true, matchSource: "keyword", matchedTerm: cleanRaw };
   }
 
-  const hay = ` ${String(title || "").toLowerCase()} `;
-  for (const rule of MERCHANT_CATEGORY_RULES) {
-    if (rule.keys.some((k) => hay.includes(k))) {
-      return { category: rule.cat, autoDetected: true };
-    }
+  const lex = classifyMerchantWithLexicon(title);
+  if (lex.category !== "Other") {
+    return {
+      category: lex.category,
+      autoDetected: true,
+      matchSource: "keyword",
+      matchedTerm: lex.matchedTerm,
+    };
   }
-  return { category: "Other", autoDetected: false };
+  return { category: "Other", autoDetected: false, matchSource: "none", matchedTerm: null };
 }
 
 function normalizeDateString(raw, fallbackDate) {
@@ -340,7 +373,7 @@ function normalizeDateString(raw, fallbackDate) {
   if (mdy) {
     let p1 = Number(mdy[1]);
     let p2 = Number(mdy[2]);
-    let yr = mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3];
+    const yr = mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3];
     if (p1 > 12 && p2 <= 12) {
       const tmp = p1;
       p1 = p2;
@@ -400,9 +433,86 @@ function parseCSVMatrix(text) {
   return rows;
 }
 
-function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
+const FIXED_STOP_WORDS = new Set([
+  "bill",
+  "bills",
+  "monthly",
+  "payment",
+  "pay",
+  "fee",
+  "fees",
+  "plan",
+  "fixed",
+  "expense",
+  "expenses",
+  "the",
+  "and",
+  "for",
+  "with",
+  "my",
+  "our",
+  "of",
+  "to",
+]);
+
+const FIXED_SYNONYM_GROUPS = [
+  ["rent", "lease", "landlord", "apartment", "condo", "mortgage"],
+  ["transportation", "transport", "transit", "presto", "ttc", "commute", "subway", "metropass", "bus", "uber", "lyft", "fuel", "gas", "esso", "shell", "petro"],
+  ["utilities", "utility", "hydro", "electric", "enbridge", "water"],
+  ["internet", "wifi", "fibre", "fiber", "rogers", "bell", "telus"],
+  ["phone", "mobile", "cellular", "fido", "koodo", "virgin", "rogers", "bell", "telus"],
+  ["insurance", "intact", "sonnet", "geico", "allstate"],
+  ["gym", "fitness", "goodlife", "equinox", "planet"],
+  ["parking", "impark", "greenp"],
+];
+
+function extractFixedKeywords(fixedTitle) {
+  const rawWords = String(fixedTitle || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const meaningful = rawWords.filter((w) => w.length >= 3 && !FIXED_STOP_WORDS.has(w));
+  const baseWords = meaningful.length > 0 ? meaningful : rawWords.filter((w) => w.length >= 2);
+
+  const expanded = new Set(baseWords);
+  baseWords.forEach((w) => {
+    FIXED_SYNONYM_GROUPS.forEach((group) => {
+      if (group.some((g) => g === w || (w.length >= 4 && (g.startsWith(w) || w.startsWith(g))))) {
+        group.forEach((g) => expanded.add(g));
+      }
+    });
+  });
+
+  return Array.from(expanded);
+}
+
+function titleMatchesFixedExpense(expenseTitle, fixedTitle) {
+  const keywords = extractFixedKeywords(fixedTitle);
+  if (keywords.length === 0) return false;
+  const cleaned = String(expenseTitle || "")
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .toLowerCase();
+  const tokens = cleaned.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  return keywords.some((kw) =>
+    tokens.some((t) => t === kw || (kw.length >= 4 && (t.startsWith(kw) || (kw.length >= 5 && t.includes(kw)))))
+  );
+}
+
+function findMatchingExpenseForFixed(fixedTitle, expenseList) {
+  if (!Array.isArray(expenseList) || expenseList.length === 0) return null;
+  return expenseList.find((e) => titleMatchesFixedExpense(e?.title, fixedTitle)) || null;
+}
+
+function inferFixedExpenseCategory(fixedTitle, learnedRules = {}) {
+  const { category } = autoCategorizeExpense(fixedTitle, "", learnedRules);
+  if (category !== "Other") return category;
+  return "Housing";
+}
+
+function parseBankCSV(text, existingExpenses, fallbackDate, fileName, fixedItems = [], learnedRules = {}) {
   const matrix = parseCSVMatrix(text);
-  if (matrix.length === 0) return { rows: [], skippedCredits: 0 };
+  if (matrix.length === 0) return { fileName, sourceType: "csv", rows: [], skippedCredits: 0 };
 
   const header = matrix[0].map((h) => h.toLowerCase());
   const isRbcBankFormat =
@@ -462,15 +572,11 @@ function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
       if (!Number.isFinite(amt) || amt === 0) return;
       const acctLower = rawAccountType.toLowerCase();
       const descLower = description.toLowerCase();
-      if (acctLower.includes("mastercard") && amt > 0 && descLower.includes("payment")) {
+      if (amt > 0) {
         skippedCredits++;
         return;
       }
       if (acctLower.includes("saving") && descLower.includes("transfer")) {
-        skippedCredits++;
-        return;
-      }
-      if (amt > 0 && !acctLower.includes("mastercard")) {
         skippedCredits++;
         return;
       }
@@ -483,18 +589,24 @@ function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
       const taggedTitle = `[${accountTag}] ${description}`;
       const cleanAmt = Number(Math.abs(amt).toFixed(2));
       const formattedDate = normalizeDateString(dateStr, fallbackDate);
-      const { category: detectedCat, autoDetected } = autoCategorizeExpense(description, "");
+      const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(description, "", learnedRules);
+      const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(taggedTitle, b.title));
       const dupKey = `${taggedTitle.toLowerCase()}|${cleanAmt.toFixed(2)}|${formattedDate}`;
       const isDuplicate = existingKeys.has(dupKey);
 
       parsed.push({
         key: `${idx}-${formattedDate}-${cleanAmt}`,
         title: taggedTitle,
+        merchantKey: normalizeMerchantKey(taggedTitle),
         amount: cleanAmt,
         category: detectedCat,
         autoDetected,
+        matchSource,
+        matchedTerm,
+        userEdited: false,
+        matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
         date: formattedDate,
-        frequency: "One-time",
+        frequency: matchedFixed ? "Monthly" : "One-time",
         isDuplicate,
         selected: !isDuplicate,
       });
@@ -515,11 +627,7 @@ function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
     } else {
       const rawVal = parseAmountValue(cols[colAmount]);
       if (Number.isFinite(rawVal)) {
-        if (looksLikeHeader && rawVal > 0 && header.some((h) => h.includes("credit") || h.includes("description"))) {
-          amt = rawVal;
-        } else {
-          amt = Math.abs(rawVal);
-        }
+        amt = Math.abs(rawVal);
       }
     }
 
@@ -528,10 +636,11 @@ function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
     const cleanAmt = Number(amt.toFixed(2));
     const dateVal = colDate >= 0 ? normalizeDateString(cols[colDate], fallbackDate) : fallbackDate;
     const rawCat = colCategory >= 0 ? cols[colCategory] : "";
-    const { category: detectedCat, autoDetected } = autoCategorizeExpense(rawTitle, rawCat);
+    const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(rawTitle, rawCat, learnedRules);
     const freqRaw = colFreq >= 0 ? cols[colFreq] : "";
     const cleanFreq = FREQUENCIES.find((f) => f.toLowerCase() === String(freqRaw || "").toLowerCase()) || "One-time";
     const cleanTitle = rawTitle.replace(/^"|"$/g, "").trim() || "Bank Entry";
+    const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(cleanTitle, b.title));
 
     const dupKey = `${cleanTitle.toLowerCase()}|${cleanAmt.toFixed(2)}|${dateVal}`;
     const isDuplicate = existingKeys.has(dupKey);
@@ -539,17 +648,354 @@ function parseBankCSV(text, existingExpenses, fallbackDate, fileName) {
     parsed.push({
       key: `${idx}-${dateVal}-${cleanAmt}`,
       title: cleanTitle,
+      merchantKey: normalizeMerchantKey(cleanTitle),
       amount: cleanAmt,
       category: detectedCat,
       autoDetected,
+      matchSource,
+      matchedTerm,
+      userEdited: false,
+      matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
       date: dateVal,
-      frequency: cleanFreq,
+      frequency: matchedFixed && cleanFreq === "One-time" ? "Monthly" : cleanFreq,
       isDuplicate,
       selected: !isDuplicate,
     });
   });
 
-  return { fileName, rows: parsed, skippedCredits };
+  return { fileName, sourceType: "csv", rows: parsed, skippedCredits };
+}
+
+const PDF_MONTH_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+
+function parsePdfDateLead(lineText, defaultYear) {
+  const s = String(lineText || "").trim();
+  if (!s) return null;
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(.*))?$/);
+  if (m) {
+    const mo = Number(m[2]);
+    const dy = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+      return {
+        date: `${m[1]}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
+        rest: (m[4] || "").trim(),
+      };
+    }
+  }
+
+  // MM/DD/YYYY or DD/MM/YYYY
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})(?:\s+(.*))?$/);
+  if (m) {
+    let p1 = Number(m[1]);
+    let p2 = Number(m[2]);
+    const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
+    if (p1 > 12 && p2 <= 12) {
+      const tmp = p1;
+      p1 = p2;
+      p2 = tmp;
+    }
+    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
+      return {
+        date: `${yr}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`,
+        rest: (m[4] || "").trim(),
+      };
+    }
+  }
+
+  // "Jan 15" / "Jan 15, 2026" / "JAN 05"
+  m = s.match(/^([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+(.*))?$/);
+  if (m && PDF_MONTH_MAP[m[1].toLowerCase()]) {
+    const mo = PDF_MONTH_MAP[m[1].toLowerCase()];
+    const dy = Number(m[2]);
+    const yr = m[3] || String(defaultYear);
+    if (dy >= 1 && dy <= 31) {
+      return {
+        date: `${yr}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
+        rest: (m[4] || "").trim(),
+      };
+    }
+  }
+
+  // "15 Jan" / "15-Jan-2026" / "15JAN"
+  m = s.match(/^(\d{1,2})[\s-]?([A-Za-z]{3,9})(?:[\s-,]+(\d{2,4}))?(?:\s+(.*))?$/);
+  if (m && PDF_MONTH_MAP[m[2].toLowerCase()]) {
+    const mo = PDF_MONTH_MAP[m[2].toLowerCase()];
+    const dy = Number(m[1]);
+    let yr = m[3] ? (m[3].length === 2 ? `20${m[3]}` : m[3]) : String(defaultYear);
+    if (dy >= 1 && dy <= 31) {
+      return {
+        date: `${yr}-${String(mo).padStart(2, "0")}-${String(dy).padStart(2, "0")}`,
+        rest: (m[4] || "").trim(),
+      };
+    }
+  }
+
+  // "01/15" or "01-15" (MM/DD without year)
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})(?:\s+(.*))?$/);
+  if (m) {
+    let p1 = Number(m[1]);
+    let p2 = Number(m[2]);
+    if (p1 > 12 && p2 <= 12) {
+      const tmp = p1;
+      p1 = p2;
+      p2 = tmp;
+    }
+    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
+      return {
+        date: `${defaultYear}-${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}`,
+        rest: (m[3] || "").trim(),
+      };
+    }
+  }
+
+  return null;
+}
+
+const PDF_SKIP_LINE_RE =
+  /\b(opening balance|previous balance|beginning balance|closing balance|ending balance|new balance|minimum payment|credit limit|available credit|total withdrawals|total deposits|total purchases|total payments|total debits|total credits|statement summary|account summary|continued on next page|page \d+ of \d+)\b/i;
+
+const PDF_CREDIT_DESC_RE =
+  /\b(payment\s*[-–]?\s*thank you|paiement\s*[-–]?\s*merci|direct deposit|payroll|salary|e-?transfer received|etransfer received|refund|cashback|interest earned|credit memo|rebate|deposit\b)\b/i;
+
+const PDF_AMOUNT_TOKEN_RE = /(-|\+)?\s*(?:C\$|US\$|\$|€|£)?\s*\(?\d{1,3}(?:,\d{3})*\.\d{2}\)?(?:\s*(?:CR|DR|-))?/gi;
+
+async function parseBankPDF(arrayBuffer, existingExpenses, fallbackDate, fileName, fixedItems = [], learnedRules = {}) {
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const pdf = await loadingTask.promise;
+
+  let totalTextLen = 0;
+  let detectedYear = Number((fallbackDate || "").slice(0, 4)) || new Date().getFullYear();
+  const pageRowGroups = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const tc = await page.getTextContent();
+    const rowBuckets = [];
+
+    for (const item of tc.items || []) {
+      const str = String(item.str || "").trim();
+      if (!str) continue;
+      totalTextLen += str.length;
+      const x = Array.isArray(item.transform) ? item.transform[4] : 0;
+      const y = Array.isArray(item.transform) ? item.transform[5] : 0;
+      const width = Number(item.width || 0);
+
+      // Detect statement year from header text
+      const yrMatch = str.match(/\b(20\d{2})\b/);
+      if (yrMatch) {
+        const yNum = Number(yrMatch[1]);
+        if (yNum >= 2015 && yNum <= 2035) detectedYear = yNum;
+      }
+
+      let bucket = rowBuckets.find((b) => Math.abs(b.y - y) <= 3.2);
+      if (!bucket) {
+        bucket = { y, items: [] };
+        rowBuckets.push(bucket);
+      }
+      bucket.items.push({ str, x, y, width });
+    }
+
+    rowBuckets.sort((a, b) => b.y - a.y);
+    rowBuckets.forEach((b) => b.items.sort((a, bItem) => a.x - bItem.x));
+    pageRowGroups.push(rowBuckets);
+  }
+
+  if (totalTextLen < 25) {
+    throw new Error(
+      "This PDF has no selectable text (it looks like a scanned image). Please download a digital PDF or CSV statement from your bank."
+    );
+  }
+
+  const existingKeys = new Set(
+    existingExpenses.map((e) => `${(e.title || "").trim().toLowerCase()}|${Number(e.amount || 0).toFixed(2)}|${e.date}`)
+  );
+
+  const parsed = [];
+  let skippedCredits = 0;
+
+  pageRowGroups.forEach((rows, pageIdx) => {
+    let colDebitX = null;
+    let colCreditX = null;
+    let colBalanceX = null;
+    let colDescX = null;
+    let prevRowRef = null;
+
+    rows.forEach((row, rowIdx) => {
+      const lineText = row.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
+      if (!lineText) return;
+
+      // Detect table header column X coordinates on this page
+      const lowerLine = lineText.toLowerCase();
+      if (
+        (lowerLine.includes("date") || lowerLine.includes("posted")) &&
+        (lowerLine.includes("description") || lowerLine.includes("details") || lowerLine.includes("particulars") || lowerLine.includes("transaction"))
+      ) {
+        row.items.forEach((it) => {
+          const t = it.str.toLowerCase();
+          if (t.includes("description") || t.includes("details") || t.includes("particulars")) colDescX = it.x;
+          else if (t.includes("withdraw") || t.includes("debit") || t.includes("charge") || t.includes("outflow")) colDebitX = it.x;
+          else if (t.includes("deposit") || t.includes("credit") || t.includes("inflow")) colCreditX = it.x;
+          else if (t.includes("balance")) colBalanceX = it.x;
+        });
+        prevRowRef = null;
+        return;
+      }
+
+      if (PDF_SKIP_LINE_RE.test(lineText)) {
+        prevRowRef = null;
+        return;
+      }
+
+      const dateLead = parsePdfDateLead(lineText, detectedYear);
+      if (!dateLead) {
+        // Multi-line continuation text directly under a dated transaction
+        const hasMoney = /\d+\.\d{2}/.test(lineText);
+        if (
+          prevRowRef &&
+          !hasMoney &&
+          lineText.length >= 3 &&
+          lineText.length <= 72 &&
+          !/^(page\s+\d+|statement|account\s+number|branch)/i.test(lineText)
+        ) {
+          const leftItemX = row.items[0]?.x ?? 0;
+          if (colDescX === null || leftItemX >= colDescX - 35) {
+            const combined = `${prevRowRef.title} ${lineText}`.replace(/\s+/g, " ").trim();
+            prevRowRef.title = combined;
+            prevRowRef.merchantKey = normalizeMerchantKey(combined);
+            const recat = autoCategorizeExpense(combined, "", learnedRules);
+            prevRowRef.category = recat.category;
+            prevRowRef.autoDetected = recat.autoDetected;
+            prevRowRef.matchSource = recat.matchSource;
+            prevRowRef.matchedTerm = recat.matchedTerm;
+            const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(combined, b.title));
+            prevRowRef.matchedFixedTitle = matchedFixed ? matchedFixed.title : null;
+            prevRowRef.frequency = matchedFixed ? "Monthly" : "One-time";
+            const dupKey = `${combined.toLowerCase()}|${prevRowRef.amount.toFixed(2)}|${prevRowRef.date}`;
+            prevRowRef.isDuplicate = existingKeys.has(dupKey);
+            prevRowRef.selected = !prevRowRef.isDuplicate;
+          }
+        }
+        return;
+      }
+
+      // Extract amount tokens with their approximate X coordinate from row.items
+      const amtTokens = [];
+      row.items.forEach((it) => {
+        const matches = [...it.str.matchAll(PDF_AMOUNT_TOKEN_RE)];
+        matches.forEach((m) => {
+          const rawTok = m[0].trim();
+          const num = Math.abs(parseAmountValue(rawTok.replace(/\b(CR|DR)\b/gi, "")));
+          if (Number.isFinite(num) && num > 0 && num < 1000000) {
+            amtTokens.push({
+              raw: rawTok,
+              val: num,
+              x: it.x + (m.index || 0) * 4,
+              isCreditMark: /\bCR\b/i.test(rawTok),
+              isExplicitNeg: rawTok.startsWith("-") || rawTok.endsWith("-") || /^\(.*\)$/.test(rawTok),
+            });
+          }
+        });
+      });
+
+      if (amtTokens.length === 0) {
+        prevRowRef = null;
+        return;
+      }
+
+      // Identify transaction amount vs running balance vs credit
+      let txToken = null;
+      let isCreditRow = false;
+
+      if (colDebitX !== null || colCreditX !== null) {
+        // Column-aligned extraction
+        const nonBalance = amtTokens.filter((tok) => {
+          if (colBalanceX === null) return true;
+          const distBal = Math.abs(tok.x - colBalanceX);
+          const distDeb = colDebitX !== null ? Math.abs(tok.x - colDebitX) : Infinity;
+          const distCred = colCreditX !== null ? Math.abs(tok.x - colCreditX) : Infinity;
+          return distDeb < distBal || distCred < distBal;
+        });
+
+        const candidate = nonBalance.length > 0 ? nonBalance[0] : amtTokens.length >= 2 ? amtTokens[amtTokens.length - 2] : amtTokens[0];
+        if (colCreditX !== null && colDebitX !== null) {
+          const distDeb = Math.abs(candidate.x - colDebitX);
+          const distCred = Math.abs(candidate.x - colCreditX);
+          if (distCred + 12 < distDeb) {
+            isCreditRow = true;
+          }
+        }
+        txToken = candidate;
+      } else {
+        // Heuristic: if >= 2 trailing numeric columns exist on the line, rightmost is running balance
+        txToken = amtTokens.length >= 2 ? amtTokens[amtTokens.length - 2] : amtTokens[0];
+      }
+
+      // Strip leading second posted date if statement prints two dates (e.g. "Jan 15  Jan 16  STARBUCKS  6.45")
+      let descSource = dateLead.rest;
+      const secondDate = parsePdfDateLead(descSource, detectedYear);
+      if (secondDate && secondDate.rest) {
+        descSource = secondDate.rest;
+      }
+
+      const cleanDesc = descSource
+        .replace(PDF_AMOUNT_TOKEN_RE, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (!cleanDesc || cleanDesc.length < 2) {
+        prevRowRef = null;
+        return;
+      }
+
+      if (isCreditRow || txToken.isCreditMark || PDF_CREDIT_DESC_RE.test(cleanDesc)) {
+        skippedCredits++;
+        prevRowRef = null;
+        return;
+      }
+
+      const cleanAmt = Number(txToken.val.toFixed(2));
+      const { category: detectedCat, autoDetected, matchSource, matchedTerm } = autoCategorizeExpense(cleanDesc, "", learnedRules);
+      const matchedFixed = fixedItems.find((b) => titleMatchesFixedExpense(cleanDesc, b.title));
+      const dupKey = `${cleanDesc.toLowerCase()}|${cleanAmt.toFixed(2)}|${dateLead.date}`;
+      const isDuplicate = existingKeys.has(dupKey);
+
+      const entry = {
+        key: `pdf-${pageIdx}-${rowIdx}-${dateLead.date}-${cleanAmt}`,
+        title: cleanDesc,
+        merchantKey: normalizeMerchantKey(cleanDesc),
+        amount: cleanAmt,
+        category: detectedCat,
+        autoDetected,
+        matchSource,
+        matchedTerm,
+        userEdited: false,
+        matchedFixedTitle: matchedFixed ? matchedFixed.title : null,
+        date: dateLead.date,
+        frequency: matchedFixed ? "Monthly" : "One-time",
+        isDuplicate,
+        selected: !isDuplicate,
+      };
+      parsed.push(entry);
+      prevRowRef = entry;
+    });
+  });
+
+  return { fileName, sourceType: "pdf", rows: parsed, skippedCredits };
 }
 
 function formatShortMonth(ym) {
@@ -558,7 +1004,7 @@ function formatShortMonth(ym) {
   return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
-function useCountUp(target, duration = 850) {
+function useCountUp(target, duration = 700) {
   const [value, setValue] = useState(0);
   const shownRef = useRef(0);
   useEffect(() => {
@@ -586,32 +1032,6 @@ function useCountUp(target, duration = 850) {
     return () => cancelAnimationFrame(raf);
   }, [target, duration]);
   return value;
-}
-
-function ProgressRing({ pct, size = 86, stroke = 8, over = false, children }) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(1, pct));
-  return (
-    <div className="ring-wrap" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="ring-svg">
-        <circle cx={size / 2} cy={size / 2} r={r} className="ring-track" strokeWidth={stroke} fill="none" />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          className={`ring-fill ${over ? "over" : ""}`}
-          strokeWidth={stroke}
-          fill="none"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - clamped)}
-          strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      </svg>
-      <div className="ring-center">{children}</div>
-    </div>
-  );
 }
 
 function ChartTooltip({ active, payload, label, currencySymbol }) {
@@ -702,6 +1122,7 @@ export default function App() {
   const [currency, setCurrency] = useState(() => localStorage.getItem("app_currency") || "CAD");
   const currencySymbol = CURRENCIES.find((c) => c.code === currency)?.symbol || "C$";
   const [showCurrencyDropdown, setShowCurrencyDropdown] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   const [coords, setCoords] = useState(() => readStoredCoords());
   const [locationName, setLocationName] = useState(() => localStorage.getItem("user_location_name") || "");
@@ -739,7 +1160,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Resolve location via IP geolocation & optional browser geolocation, then sync Open-Meteo weather
+  // Resolve location & Open-Meteo local weather
   useEffect(() => {
     let cancelled = false;
     async function loadLocationAndWeather(targetCoords) {
@@ -806,7 +1227,7 @@ export default function App() {
             loadLocationAndWeather({ lat: pos.coords.latitude, lon: pos.coords.longitude });
           }
         },
-        () => { },
+        () => {},
         { timeout: 6000, maximumAge: 600000 }
       );
     }
@@ -831,7 +1252,7 @@ export default function App() {
     const c = readCache(readStoredUser()?.id);
     return Array.isArray(c.expenses) ? c.expenses : [];
   });
-  const [bills, setBills] = useState(() => {
+  const [fixedExpenses, setFixedExpenses] = useState(() => {
     const c = readCache(readStoredUser()?.id);
     return Array.isArray(c.bills) ? c.bills : [];
   });
@@ -848,7 +1269,7 @@ export default function App() {
     return typeof c.savingsGoal === "number" ? c.savingsGoal : 0;
   });
 
-  // Navigation & Filters
+  // Navigation & Filters (3 Tidy Tabs: overview | ledger | budgets)
   const [activeTab, setActiveTab] = useState("overview");
   const [monthFilter, setMonthFilter] = useState(currentMonthStr);
   const [chartView, setChartView] = useState("daily");
@@ -856,20 +1277,27 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [typeFilter, setTypeFilter] = useState("All");
   const [sortBy, setSortBy] = useState("newest");
-  const [selectedHeatDay, setSelectedHeatDay] = useState(null);
 
   // Quick Add & Add Modal Form
   const [quickAmount, setQuickAmount] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState("Food");
+  const [quickCatTouched, setQuickCatTouched] = useState(false);
+  const [quickAutoSource, setQuickAutoSource] = useState("");
   const [quickFreq, setQuickFreq] = useState("One-time");
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("Food");
+  const [modalCatTouched, setModalCatTouched] = useState(false);
+  const [modalAutoSource, setModalAutoSource] = useState("");
   const [date, setDate] = useState(todayStr);
   const [frequency, setFrequency] = useState("One-time");
+
+  // Learned Merchant Category Rules (100% Free Browser Memory)
+  const [merchantRules, setMerchantRules] = useState(() => readMerchantRules(readStoredUser()?.id));
+  const [showLearnedRules, setShowLearnedRules] = useState(false);
 
   // Inline Edit
   const [editingId, setEditingId] = useState(null);
@@ -879,23 +1307,20 @@ export default function App() {
   const [editDate, setEditDate] = useState("");
   const [editFreq, setEditFreq] = useState("One-time");
 
-  // Bills Form
-  const [billTitle, setBillTitle] = useState("");
-  const [billAmount, setBillAmount] = useState("");
-  const [billDue, setBillDue] = useState(todayStr);
+  // Monthly Fixed Expense Form
+  const [fixedTitle, setFixedTitle] = useState("");
+  const [fixedAmount, setFixedAmount] = useState("");
+  const [fixedDue, setFixedDue] = useState(todayStr);
+  const fixedAmountRef = useRef(null);
 
-  // Cashflow Lab Simulator
-  const [simTrimPct, setSimTrimPct] = useState(15);
-  const [simExtraSave, setSimExtraSave] = useState(0);
-  const [simMonths, setSimMonths] = useState(12);
-
-  // Month-End Wrapped & Smart CSV Import Preview
+  // Month-End Wrapped & Smart Statement Import Preview (CSV & PDF)
   const [showWrappedModal, setShowWrappedModal] = useState(false);
   const [wrappedMonth, setWrappedMonth] = useState(currentMonthStr);
   const [csvPreview, setCsvPreview] = useState(null);
   const [csvImporting, setCsvImporting] = useState(false);
+  const [statementReading, setStatementReading] = useState(false);
 
-  // Messages & Undo
+  // Notifications & Undo
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [lastDeleted, setLastDeleted] = useState(null);
@@ -904,10 +1329,11 @@ export default function App() {
   const hydrateCacheForUser = (userId) => {
     const c = readCache(userId);
     setExpenses(Array.isArray(c.expenses) ? c.expenses : []);
-    setBills(Array.isArray(c.bills) ? c.bills : []);
+    setFixedExpenses(Array.isArray(c.bills) ? c.bills : []);
     setBudgets(c.budgets && typeof c.budgets === "object" ? { ...DEFAULT_BUDGETS, ...c.budgets } : DEFAULT_BUDGETS);
     setMonthlyIncome(typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0);
     setSavingsGoal(typeof c.savingsGoal === "number" ? c.savingsGoal : 0);
+    setMerchantRules(readMerchantRules(userId));
   };
 
   // Sync remote Cloudflare D1 data
@@ -935,7 +1361,7 @@ export default function App() {
         if (cancelled) return;
 
         const nextExpenses = data.expenses || [];
-        const nextBills = (data.bills || []).map((b) => ({
+        const nextFixed = (data.bills || []).map((b) => ({
           ...b,
           dueDate: b.dueDate || b.due_date || todayStr,
           paid: Boolean(b.paid),
@@ -953,14 +1379,14 @@ export default function App() {
         }
 
         setExpenses(nextExpenses);
-        setBills(nextBills);
+        setFixedExpenses(nextFixed);
         setMonthlyIncome(nextIncome);
         setSavingsGoal(nextGoal);
         setBudgets(nextBudgets);
 
         writeCache(user.id, {
           expenses: nextExpenses,
-          bills: nextBills,
+          bills: nextFixed,
           budgets: nextBudgets,
           monthlyIncome: nextIncome,
           savingsGoal: nextGoal,
@@ -977,11 +1403,11 @@ export default function App() {
     };
   }, [user, authToken, todayStr]);
 
-  // Persist guest cache whenever financial state updates
+  // Persist local cache whenever financial state updates
   useEffect(() => {
     if (!user) return;
-    writeCache(user.id, { expenses, bills, budgets, monthlyIncome, savingsGoal });
-  }, [user, expenses, bills, budgets, monthlyIncome, savingsGoal]);
+    writeCache(user.id, { expenses, bills: fixedExpenses, budgets, monthlyIncome, savingsGoal });
+  }, [user, expenses, fixedExpenses, budgets, monthlyIncome, savingsGoal]);
 
   // Debounced sync of monthlyIncome & savingsGoal to D1
   const settingsSyncTimer = useRef(null);
@@ -1058,21 +1484,62 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setExpenses([]);
-    setBills([]);
+    setFixedExpenses([]);
     setBudgets(DEFAULT_BUDGETS);
     setMonthlyIncome(0);
     setSavingsGoal(0);
     setLastDeleted(null);
+    setMerchantRules({});
+    setShowLearnedRules(false);
     setError("");
     setStatusMsg("");
+    setShowSettingsModal(false);
     setActiveTab("overview");
   };
 
+  // Auto-mark unpaid monthly fixed expenses as Paid when matching ledger or CSV titles arrive
+  const autoMarkMatchingFixedPaid = useCallback(
+    async (addedTitles) => {
+      if (!Array.isArray(addedTitles) || addedTitles.length === 0) return [];
+      const matched = fixedExpenses.filter(
+        (b) => !b.paid && addedTitles.some((t) => titleMatchesFixedExpense(t, b.title))
+      );
+      if (matched.length === 0) return [];
+
+      const matchedIds = new Set(matched.map((b) => b.id));
+      setFixedExpenses((prev) => prev.map((b) => (matchedIds.has(b.id) ? { ...b, paid: true } : b)));
+
+      if (authToken && user?.id !== "guest") {
+        await Promise.allSettled(
+          matched.map((b) =>
+            fetch(`${API_URL}/bills/${b.id}`, {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${authToken}`,
+              },
+              body: JSON.stringify({ paid: true }),
+            })
+          )
+        );
+      }
+      return matched;
+    },
+    [fixedExpenses, authToken, user]
+  );
+
   // CRUD: Expenses
-  const doAddExpense = async (cleanTitle, num, cat, d, freq) => {
+  const doAddExpense = async (cleanTitle, num, cat, d, freq, { skipAutoFixed = false } = {}) => {
     const tempId = Date.now() + Math.random();
     const newExp = { id: tempId, title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
     setExpenses((prev) => [newExp, ...prev]);
+
+    if (!skipAutoFixed) {
+      const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
+      if (matchedFixed.length > 0) {
+        setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
+      }
+    }
 
     if (!authToken || user?.id === "guest") return;
     try {
@@ -1101,6 +1568,35 @@ export default function App() {
     }
   };
 
+  const learnMerchantCategory = useCallback(
+    (rawTitle, cat) => {
+      const mKey = normalizeMerchantKey(rawTitle);
+      if (!mKey || !cat || !CATEGORIES.includes(cat) || cat === "Other") return;
+      setMerchantRules((prev) => {
+        if (prev[mKey] === cat) return prev;
+        const next = { ...prev, [mKey]: cat };
+        writeMerchantRules(user?.id, next);
+        return next;
+      });
+    },
+    [user]
+  );
+
+  const removeLearnedRule = (mKey) => {
+    setMerchantRules((prev) => {
+      const next = { ...prev };
+      delete next[mKey];
+      writeMerchantRules(user?.id, next);
+      return next;
+    });
+  };
+
+  const clearLearnedRules = () => {
+    setMerchantRules({});
+    writeMerchantRules(user?.id, {});
+    setStatusMsg("Cleared saved merchant categorization rules.");
+  };
+
   const handleQuickAdd = (e) => {
     e.preventDefault();
     const num = Number(quickAmount);
@@ -1110,9 +1606,14 @@ export default function App() {
       return;
     }
     setError("");
+    if (quickCatTouched && quickTitle.trim()) {
+      learnMerchantCategory(cleanTitle, quickCategory);
+    }
     doAddExpense(cleanTitle, num, quickCategory, todayStr, quickFreq);
     setQuickAmount("");
     setQuickTitle("");
+    setQuickCatTouched(false);
+    setQuickAutoSource("");
   };
 
   const handleAddModalSubmit = (e) => {
@@ -1128,10 +1629,15 @@ export default function App() {
       return;
     }
     setError("");
+    if (modalCatTouched) {
+      learnMerchantCategory(cleanTitle, category);
+    }
     doAddExpense(cleanTitle, num, category, date, frequency);
     setTitle("");
     setAmount("");
     setFrequency("One-time");
+    setModalCatTouched(false);
+    setModalAutoSource("");
     setShowAddModal(false);
   };
 
@@ -1177,6 +1683,10 @@ export default function App() {
       setError("Title and positive amount are required.");
       return;
     }
+    const existingRow = expenses.find((row) => row.id === id);
+    if (existingRow && existingRow.category !== editCategory && editCategory !== "Other") {
+      learnMerchantCategory(cleanTitle, editCategory);
+    }
     setError("");
     setExpenses((prev) =>
       prev.map((row) =>
@@ -1186,6 +1696,11 @@ export default function App() {
       )
     );
     setEditingId(null);
+
+    const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
+    if (matchedFixed.length > 0) {
+      setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
+    }
 
     if (!authToken || user?.id === "guest") return;
     try {
@@ -1208,7 +1723,7 @@ export default function App() {
     }
   };
 
-  // Budgets & Bills
+  // Category Budgets & Monthly Fixed Expenses
   const updateBudgetLimit = async (cat, rawVal) => {
     const val = Math.max(0, Number(rawVal) || 0);
     setBudgets((prev) => ({ ...prev, [cat]: val }));
@@ -1227,16 +1742,24 @@ export default function App() {
     }
   };
 
-  const addBill = async (e) => {
+  const addFixedExpense = async (e) => {
     e.preventDefault();
-    const clean = billTitle.trim();
-    const num = Number(billAmount);
+    const clean = fixedTitle.trim();
+    const num = Number(fixedAmount);
     if (!clean || !Number.isFinite(num) || num <= 0) return;
+
+    const scopedExpenses = monthFilter === "All" ? expenses : expenses.filter((row) => row.date?.startsWith(monthFilter));
+    const existingMatch = findMatchingExpenseForFixed(clean, scopedExpenses);
+    const initiallyPaid = Boolean(existingMatch);
     const tempId = Date.now() + Math.random();
-    const nextBill = { id: tempId, title: clean, amount: num, dueDate: billDue, paid: false };
-    setBills((prev) => [...prev, nextBill].sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || "")));
-    setBillTitle("");
-    setBillAmount("");
+    const nextItem = { id: tempId, title: clean, amount: num, dueDate: fixedDue, paid: initiallyPaid };
+    setFixedExpenses((prev) => [...prev, nextItem].sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || "")));
+    setFixedTitle("");
+    setFixedAmount("");
+
+    if (initiallyPaid) {
+      setStatusMsg(`Added "${clean}" as Paid (matched "${existingMatch.title}").`);
+    }
 
     if (!authToken || user?.id === "guest") return;
     try {
@@ -1246,12 +1769,12 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ title: clean, amount: num, due_date: billDue, paid: false }),
+        body: JSON.stringify({ title: clean, amount: num, due_date: fixedDue, paid: initiallyPaid }),
       });
       if (res.ok) {
         const data = await res.json();
         if (data.id) {
-          setBills((prev) => prev.map((b) => (b.id === tempId ? { ...b, id: data.id } : b)));
+          setFixedExpenses((prev) => prev.map((b) => (b.id === tempId ? { ...b, id: data.id } : b)));
         }
       }
     } catch {
@@ -1259,12 +1782,12 @@ export default function App() {
     }
   };
 
-  const toggleBillPaid = async (bill) => {
-    const nextPaid = !bill.paid;
-    setBills((prev) => prev.map((b) => (b.id === bill.id ? { ...b, paid: nextPaid } : b)));
+  const toggleFixedPaid = async (item) => {
+    const nextPaid = !item.paid;
+    setFixedExpenses((prev) => prev.map((b) => (b.id === item.id ? { ...b, paid: nextPaid } : b)));
     if (!authToken || user?.id === "guest") return;
     try {
-      await fetch(`${API_URL}/bills/${bill.id}`, {
+      await fetch(`${API_URL}/bills/${item.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -1277,8 +1800,8 @@ export default function App() {
     }
   };
 
-  const deleteBill = async (id) => {
-    setBills((prev) => prev.filter((b) => b.id !== id));
+  const deleteFixedExpense = async (id) => {
+    setFixedExpenses((prev) => prev.filter((b) => b.id !== id));
     if (!authToken || user?.id === "guest") return;
     try {
       await fetch(`${API_URL}/bills/${id}`, {
@@ -1290,26 +1813,48 @@ export default function App() {
     }
   };
 
-  const recordBillAsExpense = async (bill) => {
-    await doAddExpense(bill.title, Number(bill.amount), "Housing", todayStr, "Monthly");
-    if (!bill.paid) await toggleBillPaid(bill);
-    setStatusMsg(`Logged "${bill.title}" (${currencySymbol}${Number(bill.amount).toFixed(2)}) into expenses.`);
+  const recordFixedAsExpense = async (item) => {
+    const inferredCat = inferFixedExpenseCategory(item.title, merchantRules);
+    await doAddExpense(item.title, Number(item.amount), inferredCat, todayStr, "Monthly", { skipAutoFixed: true });
+    if (!item.paid) await toggleFixedPaid(item);
+    setStatusMsg(`Logged "${item.title}" (${currencySymbol}${Number(item.amount).toFixed(2)}) into ${inferredCat}.`);
   };
 
-  // Smart Bank CSV Import & Export
-  const importCSV = async (ev) => {
+  // Smart Bank Statement Import (CSV & PDF, 100% Free Client-Side) & Export
+  const importStatementFile = async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;
-    const text = await file.text();
     ev.target.value = "";
-
-    const parsed = parseBankCSV(text, expenses, todayStr, file.name);
-    if (!parsed.rows || parsed.rows.length === 0) {
-      setError("No valid expense rows found in that CSV file.");
-      return;
-    }
     setError("");
-    setCsvPreview(parsed);
+    setStatementReading(true);
+
+    try {
+      const lowerName = (file.name || "").toLowerCase();
+      const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
+      let parsed;
+      if (isPdf) {
+        const buffer = await file.arrayBuffer();
+        parsed = await parseBankPDF(buffer, expenses, todayStr, file.name, fixedExpenses, merchantRules);
+      } else {
+        const text = await file.text();
+        parsed = parseBankCSV(text, expenses, todayStr, file.name, fixedExpenses, merchantRules);
+      }
+
+      if (!parsed.rows || parsed.rows.length === 0) {
+        setError(
+          isPdf
+            ? "No recognizable transaction rows found in that PDF statement. Try exporting CSV from your bank if this layout uses an unsupported scan format."
+            : "No valid expense rows found in that CSV file."
+        );
+        return;
+      }
+      setShowSettingsModal(false);
+      setCsvPreview(parsed);
+    } catch (err) {
+      setError(err?.message || "Could not read that bank statement file.");
+    } finally {
+      setStatementReading(false);
+    }
   };
 
   const toggleCsvRow = (key) => {
@@ -1321,9 +1866,36 @@ export default function App() {
   };
 
   const updateCsvRowCategory = (key, cat) => {
+    const targetRow = csvPreview?.rows?.find((r) => r.key === key);
+    const mKey = targetRow?.merchantKey || (targetRow ? normalizeMerchantKey(targetRow.title) : "");
+    if (mKey && cat !== "Other") {
+      learnMerchantCategory(targetRow.title, cat);
+    }
     setCsvPreview((prev) =>
       prev
-        ? { ...prev, rows: prev.rows.map((r) => (r.key === key ? { ...r, category: cat, autoDetected: false } : r)) }
+        ? {
+            ...prev,
+            rows: prev.rows.map((r) => {
+              if (r.key === key) {
+                return {
+                  ...r,
+                  category: cat,
+                  autoDetected: false,
+                  matchSource: "manual",
+                  userEdited: true,
+                };
+              }
+              if (mKey && r.merchantKey === mKey && !r.userEdited && cat !== "Other") {
+                return {
+                  ...r,
+                  category: cat,
+                  autoDetected: true,
+                  matchSource: "learned",
+                };
+              }
+              return r;
+            }),
+          }
         : null
     );
   };
@@ -1337,10 +1909,30 @@ export default function App() {
     }
     setCsvImporting(true);
     try {
+      const nextRules = { ...merchantRules };
+      let rulesAdded = 0;
+
       for (const r of toImport) {
-        await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency);
+        if (r.userEdited && r.merchantKey && r.category !== "Other") {
+          if (nextRules[r.merchantKey] !== r.category) {
+            nextRules[r.merchantKey] = r.category;
+            rulesAdded++;
+          }
+        }
+        await doAddExpense(r.title, r.amount, r.category, r.date, r.frequency, { skipAutoFixed: true });
       }
-      setStatusMsg(`Imported ${toImport.length} bank transactions from ${csvPreview.fileName}.`);
+      if (rulesAdded > 0) {
+        setMerchantRules(nextRules);
+        writeMerchantRules(user?.id, nextRules);
+      }
+
+      const matchedFixed = await autoMarkMatchingFixedPaid(toImport.map((r) => r.title));
+      const matchedSuffix =
+        matchedFixed.length > 0
+          ? ` · Auto-marked paid: ${matchedFixed.map((b) => b.title).join(", ")}`
+          : "";
+      const ruleSuffix = rulesAdded > 0 ? ` · Remembered ${rulesAdded} merchant rule${rulesAdded === 1 ? "" : "s"}` : "";
+      setStatusMsg(`Imported ${toImport.length} transactions from ${csvPreview.fileName}${matchedSuffix}${ruleSuffix}.`);
       setCsvPreview(null);
     } finally {
       setCsvImporting(false);
@@ -1362,7 +1954,15 @@ export default function App() {
   };
 
   const backupJSON = () => {
-    const payload = { exportedAt: new Date().toISOString(), currency, monthlyIncome, savingsGoal, budgets, bills, expenses };
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      currency,
+      monthlyIncome,
+      savingsGoal,
+      budgets,
+      fixedExpenses,
+      expenses,
+    };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1476,9 +2076,6 @@ export default function App() {
       if (categoryFilter !== "All" && e.category !== categoryFilter) return false;
       if (typeFilter === "Fixed" && !isFixedExpense(e)) return false;
       if (typeFilter === "Flexible" && isFixedExpense(e)) return false;
-      if (selectedHeatDay && !e.date?.startsWith(`${activeMonth}-${String(selectedHeatDay).padStart(2, "0")}`)) {
-        return false;
-      }
       return true;
     });
     if (sortBy === "newest") list = [...list].sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.id - a.id);
@@ -1486,28 +2083,31 @@ export default function App() {
     if (sortBy === "highest") list = [...list].sort((a, b) => b.amount - a.amount);
     if (sortBy === "lowest") list = [...list].sort((a, b) => a.amount - b.amount);
     return list;
-  }, [monthExpenses, search, categoryFilter, typeFilter, sortBy, selectedHeatDay, activeMonth]);
+  }, [monthExpenses, search, categoryFilter, typeFilter, sortBy]);
 
-  const fixedList = useMemo(() => filtered.filter(isFixedExpense), [filtered]);
-  const flexList = useMemo(() => filtered.filter((e) => !isFixedExpense(e)), [filtered]);
-  const fixedTotal = useMemo(() => fixedList.reduce((s, e) => s + Number(e.amount || 0), 0), [fixedList]);
-  const flexTotal = useMemo(() => flexList.reduce((s, e) => s + Number(e.amount || 0), 0), [flexList]);
+  const { fixedTotal, flexTotal, filteredTotal, ledgerRatio } = useMemo(() => {
+    let fixedSum = 0;
+    let flexSum = 0;
+    filtered.forEach((e) => {
+      const amt = Number(e.amount || 0);
+      if (isFixedExpense(e)) fixedSum += amt;
+      else flexSum += amt;
+    });
+    const sum = fixedSum + flexSum;
+    const fixedPct = sum > 0 ? Math.round((fixedSum / sum) * 100) : 0;
+    return {
+      fixedTotal: fixedSum,
+      flexTotal: flexSum,
+      filteredTotal: sum,
+      ledgerRatio: { fixedPct, flexPct: sum > 0 ? 100 - fixedPct : 0 },
+    };
+  }, [filtered]);
 
   const safePerDay = useMemo(() => {
     if (monthlyIncome <= 0) return 0;
     const divisor = Math.max(1, daysLeft || daysInMonth);
     return Math.max(0, balance / divisor);
   }, [monthlyIncome, balance, daysLeft, daysInMonth]);
-
-  const largestExpense = useMemo(() => {
-    if (monthExpenses.length === 0) return null;
-    return monthExpenses.reduce((max, e) => (Number(e.amount || 0) > Number(max.amount || 0) ? e : max), monthExpenses[0]);
-  }, [monthExpenses]);
-
-  const nextUnpaidBill = useMemo(() => {
-    const unpaid = bills.filter((b) => !b.paid).sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
-    return unpaid[0] || null;
-  }, [bills]);
 
   const spotlightCatName = categoryFilter !== "All" ? categoryFilter : byCategory[0]?.name || null;
   const spotlightStats = useMemo(() => {
@@ -1524,75 +2124,12 @@ export default function App() {
     };
   }, [spotlightCatName, monthExpenses, budgets]);
 
-  const avgFilteredAmount = useMemo(
-    () => (filtered.length > 0 ? filtered.reduce((s, e) => s + Number(e.amount || 0), 0) / filtered.length : 0),
-    [filtered]
-  );
-
-  const ledgerRatio = useMemo(() => {
-    const sum = fixedTotal + flexTotal;
-    const fixedPct = sum > 0 ? Math.round((fixedTotal / sum) * 100) : 0;
-    return { fixedPct, flexPct: sum > 0 ? 100 - fixedPct : 0 };
-  }, [fixedTotal, flexTotal]);
-
-  const periodFlexTotal = useMemo(
-    () => monthExpenses.filter((e) => !isFixedExpense(e)).reduce((s, e) => s + Number(e.amount || 0), 0),
-    [monthExpenses]
-  );
-
-  const simMetrics = useMemo(() => {
-    const baseNet = monthlyIncome - total;
-    const freedFromFlex = periodFlexTotal * (simTrimPct / 100);
-    const simNet = baseNet + freedFromFlex + simExtraSave;
-    const gainPerMonth = freedFromFlex + simExtraSave;
-    const series = [];
-    for (let m = 1; m <= simMonths; m++) {
-      series.push({
-        label: `M${m}`,
-        Baseline: Number((baseNet * m).toFixed(2)),
-        Simulated: Number((simNet * m).toFixed(2)),
-      });
-    }
-    const baseETA = savingsGoal > 0 && baseNet > 0 ? Math.ceil(savingsGoal / baseNet) : null;
-    const simETA = savingsGoal > 0 && simNet > 0 ? Math.ceil(savingsGoal / simNet) : null;
-    return {
-      baseNet,
-      freedFromFlex,
-      simNet,
-      gainPerMonth,
-      projectedBaseline: baseNet * simMonths,
-      projectedSimulated: simNet * simMonths,
-      baseETA,
-      simETA,
-      series,
-    };
-  }, [monthlyIncome, total, periodFlexTotal, simTrimPct, simExtraSave, simMonths, savingsGoal]);
-
   // Animated KPIs
   const animatedIncome = useCountUp(monthlyIncome);
   const animatedTotal = useCountUp(total);
   const animatedBalance = useCountUp(balance);
   const animatedSavings = useCountUp(savings);
-  const spentPct = monthlyIncome > 0 ? Math.min(total / monthlyIncome, 1) : 0;
   const rawSpentPct = monthlyIncome > 0 ? Math.round((total / monthlyIncome) * 100) : 0;
-  const animatedSpentPct = useCountUp(spentPct);
-
-  // Calendar Heatmap
-  const heatmapData = useMemo(() => {
-    const [hy, hm] = activeMonth.split("-").map(Number);
-    const totalDays = hy && hm ? new Date(hy, hm, 0).getDate() : 30;
-    const firstWeekday = hy && hm ? new Date(hy, hm - 1, 1).getDay() : 0;
-    const dayTotals = {};
-    expenses
-      .filter((e) => e.date?.startsWith(activeMonth))
-      .forEach((e) => {
-        const d = Number(e.date.slice(8, 10));
-        dayTotals[d] = (dayTotals[d] || 0) + Number(e.amount || 0);
-      });
-    return { totalDays, firstWeekday, dayTotals };
-  }, [expenses, activeMonth]);
-
-  const heatLevel = (amt) => (amt <= 0 ? 0 : amt < 25 ? 1 : amt < 75 ? 2 : amt < 160 ? 3 : 4);
 
   // Month-End Wrapped Calculations
   const activeWrappedMonth = wrappedMonth || activeMonth;
@@ -1628,10 +2165,10 @@ export default function App() {
     const topCat =
       sortedCats.length > 0
         ? {
-          name: sortedCats[0][0],
-          amount: sortedCats[0][1],
-          pct: currTotal > 0 ? Math.round((sortedCats[0][1] / currTotal) * 100) : 0,
-        }
+            name: sortedCats[0][0],
+            amount: sortedCats[0][1],
+            pct: currTotal > 0 ? Math.round((sortedCats[0][1] / currTotal) * 100) : 0,
+          }
         : null;
 
     let biggestDrop = null;
@@ -1671,7 +2208,7 @@ export default function App() {
     } else if (monthlyIncome > 0 && netSaved >= 0) {
       verdict = `Strong discipline — you kept ${currencySymbol}${netSaved.toFixed(0)} (${savingsRate}%) unspent with ${underBudgetCount}/${budgetedCount} categories on budget.`;
     } else if (monthlyIncome > 0 && netSaved < 0) {
-      verdict = `Spending exceeded monthly income by ${currencySymbol}${Math.abs(netSaved).toFixed(0)}. Use Cashflow Lab to model next month's reset.`;
+      verdict = `Spending exceeded monthly income by ${currencySymbol}${Math.abs(netSaved).toFixed(0)}. Review limits in Fixed & Limits for next month.`;
     } else if (topCat) {
       verdict = `${topCat.name} led your ${formatShortMonth(target)} spending at ${topCat.pct}% across ${currRows.length} entries.`;
     }
@@ -1696,6 +2233,10 @@ export default function App() {
   }, [activeWrappedMonth, expenses, monthlyIncome, budgets, currentMonthStr, currentDayNum, currencySymbol]);
 
   const catColors = darkMode ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
+  const fixedUnpaidCount = fixedExpenses.filter((b) => !b.paid).length;
+  const fixedRemainingAmt = fixedExpenses
+    .filter((b) => !b.paid)
+    .reduce((s, b) => s + Number(b.amount || 0), 0);
 
   const renderLedgerRow = (e) => {
     if (editingId === e.id) {
@@ -1767,7 +2308,7 @@ export default function App() {
           <div className="brand-lockup">
             <img src="/favicon.svg?v=2" alt="" className="brand-icon" width="32" height="32" />
             <span className="brand-mark">
-              <span className="brand-primary">Money</span> <span className="brand-accent">Dashboard</span>
+              Money <span className="brand-accent">Dashboard</span>
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -1791,20 +2332,20 @@ export default function App() {
         <main className="login-wrap">
           <div className="login-card">
             <div className="login-brand">
-              <img src="/favicon.svg?v=2" alt="" className="login-favicon" width="50" height="50" />
+              <img src="/favicon.svg?v=2" alt="" className="login-favicon" width="48" height="48" />
               <div>
                 <div className="brand-mark">
-                  <span className="brand-primary">Money</span> <span className="brand-accent">Dashboard</span>
+                  Money <span className="brand-accent">Dashboard</span>
                 </div>
-                <span style={{ fontSize: 12, color: "var(--ink-dim)" }}>Expenses, budgets &amp; cashflow clarity</span>
+                <span style={{ fontSize: 12, color: "var(--ink-dim)" }}>Private cashflow &amp; fixed expense clarity</span>
               </div>
             </div>
 
             <h2>{authMode === "signup" ? "Create your account" : "Welcome back"}</h2>
             <p>
               {authMode === "signup"
-                ? "Sign up to track expenses, budgets, and savings across devices."
-                : "Sign in to view your ledger and spending analytics."}
+                ? "Sign up to track expenses, monthly fixed costs, and budgets across devices."
+                : "Sign in to view your ledger and spending pace."}
             </p>
 
             <form onSubmit={signInOrUp} className="login-form">
@@ -1882,22 +2423,20 @@ export default function App() {
     <div className={`app ${darkMode ? "dark" : ""}`}>
       <ThreeBackground dark={darkMode} weather={activeWeather} />
       <div className="app-content">
-        {/* Strict 3-Zone Top Bar */}
+        {/* Strict 3-Zone Top Bar with 3 Clean Tabs */}
         <nav className="topbar" aria-label="Primary navigation">
           <div className="brand-lockup">
             <img src="/favicon.svg?v=2" alt="" className="brand-icon" width="32" height="32" />
             <span className="brand-mark">
-              <span className="brand-primary">Money</span> <span className="brand-accent">Dashboard</span>
+              Money <span className="brand-accent">Dashboard</span>
             </span>
           </div>
 
           <div className="nav-links" role="tablist">
             {[
               { id: "overview", label: "Overview" },
-              { id: "transactions", label: "Transactions" },
-              { id: "budgets", label: "Budgets & Bills" },
-              { id: "lab", label: "Cashflow Lab" },
-              { id: "settings", label: "Settings" },
+              { id: "ledger", label: "Ledger" },
+              { id: "budgets", label: "Fixed & Limits" },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1920,6 +2459,15 @@ export default function App() {
             <button
               type="button"
               className="icon-btn"
+              onClick={() => setShowSettingsModal(true)}
+              aria-label="Open settings"
+              title="Settings"
+            >
+              <Settings size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
               onClick={toggleTheme}
               aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
               title={darkMode ? "Light mode" : "Dark mode"}
@@ -1933,106 +2481,97 @@ export default function App() {
         </nav>
 
         {/* Workspace Context Ribbon */}
-        {activeTab !== "settings" && (
-          <section className="workspace-bar" aria-label="Workspace summary and targets">
-            <div className="workspace-greeting">
-              <h1>{monthFilter === "All" ? `${formatShortMonth(activeMonth)} Overview` : `${formatShortMonth(activeMonth)} Cashflow`}</h1>
-              <div className="workspace-meta">
-                <span>{user.email}</span>
-                {(locationName || activeWeather.tempC !== null) && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
-                      title={describeSwanWeatherEffect(activeWeather)}
-                    >
-                      {locationName && (
-                        <>
-                          <MapPin size={13} />
-                          <span>{locationName}</span>
-                          <span aria-hidden="true">·</span>
-                        </>
-                      )}
-                      <WeatherIcon weather={activeWeather} dark={darkMode} size={13} />
-                      <span>
-                        {activeWeather.label}
-                        {activeWeather.tempC !== null ? ` ${Math.round(activeWeather.tempC)}°C` : ""}
-                        {activeWeather.windKmh >= 15 ? ` (${Math.round(activeWeather.windKmh)} km/h)` : ""}
-                      </span>
+        <section className="workspace-bar" aria-label="Workspace summary and targets">
+          <div className="workspace-greeting">
+            <h1>{monthFilter === "All" ? `${formatShortMonth(activeMonth)} Overview` : `${formatShortMonth(activeMonth)} Cashflow`}</h1>
+            <div className="workspace-meta">
+              <span>{user.email}</span>
+              {(locationName || activeWeather.tempC !== null) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+                    title={describeSwanWeatherEffect(activeWeather)}
+                  >
+                    {locationName && (
+                      <>
+                        <MapPin size={13} />
+                        <span>{locationName}</span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <WeatherIcon weather={activeWeather} dark={darkMode} size={13} />
+                    <span>
+                      {activeWeather.label}
+                      {activeWeather.tempC !== null ? ` ${Math.round(activeWeather.tempC)}°C` : ""}
+                      {activeWeather.windKmh >= 15 ? ` (${Math.round(activeWeather.windKmh)} km/h)` : ""}
                     </span>
-                  </>
-                )}
-                <span aria-hidden="true">·</span>
-                <span>{daysLeft} days left</span>
-                <span aria-hidden="true">·</span>
-                <span className="num">
-                  Projected: {currencySymbol}
-                  {projected.toLocaleString()}
-                </span>
-              </div>
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>{daysLeft} days left</span>
+              <span aria-hidden="true">·</span>
+              <span className="num">
+                Projected: {currencySymbol}
+                {projected.toLocaleString()}
+              </span>
             </div>
+          </div>
 
-            <div className="workspace-controls">
-              <select
-                aria-label="Filter month"
-                value={monthFilter}
+          <div className="workspace-controls">
+            <select aria-label="Filter month" value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}>
+              <option value="All">All Months</option>
+              {availableMonths.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatShortMonth(ym)}
+                </option>
+              ))}
+            </select>
+
+            <label className="inline-field">
+              <span>Income {currencySymbol}</span>
+              <input
+                type="number"
+                min="0"
+                value={monthlyIncome || ""}
+                placeholder="0"
                 onChange={(e) => {
-                  setMonthFilter(e.target.value);
-                  setSelectedHeatDay(null);
+                  const next = Math.max(0, Number(e.target.value) || 0);
+                  setMonthlyIncome(next);
+                  syncSettingsRemote(next, savingsGoal);
                 }}
-              >
-                <option value="All">All Months</option>
-                {availableMonths.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatShortMonth(ym)}
-                  </option>
-                ))}
-              </select>
+              />
+            </label>
 
-              <label className="inline-field">
-                <span>Income {currencySymbol}</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={monthlyIncome || ""}
-                  placeholder="0"
-                  onChange={(e) => {
-                    const next = Math.max(0, Number(e.target.value) || 0);
-                    setMonthlyIncome(next);
-                    syncSettingsRemote(next, savingsGoal);
-                  }}
-                />
-              </label>
-
-              <label className="inline-field">
-                <span>Goal {currencySymbol}</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={savingsGoal || ""}
-                  placeholder="0"
-                  onChange={(e) => {
-                    const next = Math.max(0, Number(e.target.value) || 0);
-                    setSavingsGoal(next);
-                    syncSettingsRemote(monthlyIncome, next);
-                  }}
-                />
-              </label>
-
-              <button
-                type="button"
-                className="ghost-btn"
-                onClick={() => {
-                  setWrappedMonth(activeMonth);
-                  setShowWrappedModal(true);
+            <label className="inline-field">
+              <span>Goal {currencySymbol}</span>
+              <input
+                type="number"
+                min="0"
+                value={savingsGoal || ""}
+                placeholder="0"
+                onChange={(e) => {
+                  const next = Math.max(0, Number(e.target.value) || 0);
+                  setSavingsGoal(next);
+                  syncSettingsRemote(monthlyIncome, next);
                 }}
-              >
-                <Sparkles size={15} />
-                <span>Wrapped</span>
-              </button>
-            </div>
-          </section>
-        )}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => {
+                setWrappedMonth(activeMonth);
+                setShowWrappedModal(true);
+              }}
+            >
+              <Sparkles size={15} />
+              <span>Wrapped</span>
+            </button>
+          </div>
+        </section>
 
         {/* Notifications & Budget Alerts */}
         {error && (
@@ -2053,7 +2592,7 @@ export default function App() {
           </div>
         )}
 
-        {(overBudgetCats.length > 0 || (balance < 0 && monthlyIncome > 0)) && expenses.length > 0 && activeTab !== "settings" && (
+        {(overBudgetCats.length > 0 || (balance < 0 && monthlyIncome > 0)) && expenses.length > 0 && (
           <div className={`alert-banner ${balance < 0 ? "danger" : ""}`}>
             <div className="alert-left">
               <AlertTriangle size={16} />
@@ -2064,7 +2603,7 @@ export default function App() {
               </span>
             </div>
             <button type="button" className="ghost-btn" onClick={() => setActiveTab("budgets")}>
-              Review Budgets
+              Review Limits
             </button>
           </div>
         )}
@@ -2074,95 +2613,92 @@ export default function App() {
           <div key="overview" className="tab-stage">
             <div className="stats-grid">
               <div className="card stat">
-                <div className="stat-icon income">
-                  <Wallet size={20} />
-                </div>
-                <div>
+                <div className="stat-top">
                   <span className="stat-label">Monthly Income</span>
-                  <strong>
-                    {currencySymbol}
-                    {animatedIncome.toFixed(2)}
-                  </strong>
-                  <span className="stat-note">
-                    {monthlyIncome > 0 ? `${currencySymbol}${(monthlyIncome / daysInMonth).toFixed(2)} / day budget` : "Set income above"}
-                  </span>
+                  <div className="stat-icon income">
+                    <Wallet size={17} />
+                  </div>
                 </div>
+                <strong>
+                  {currencySymbol}
+                  {animatedIncome.toFixed(2)}
+                </strong>
+                <span className="stat-note">
+                  {monthlyIncome > 0 ? `${currencySymbol}${(monthlyIncome / daysInMonth).toFixed(2)} / day budget` : "Set income above"}
+                </span>
               </div>
 
               <div className="card stat">
-                <div className="stat-icon spent">
-                  <TrendingDown size={20} />
-                </div>
-                <div>
+                <div className="stat-top">
                   <span className="stat-label">Total Spent</span>
-                  <strong>
-                    {currencySymbol}
-                    {animatedTotal.toFixed(2)}
-                  </strong>
-                  <span className="stat-note">
-                    {monthExpenses.length} {monthExpenses.length === 1 ? "entry" : "entries"} · {currencySymbol}
-                    {dailyAvg.toFixed(2)} / day avg
-                  </span>
+                  <div className="stat-icon spent">
+                    <TrendingDown size={17} />
+                  </div>
                 </div>
+                <strong>
+                  {currencySymbol}
+                  {animatedTotal.toFixed(2)}
+                </strong>
+                {monthlyIncome > 0 && (
+                  <div className="stat-meter" aria-hidden="true">
+                    <div
+                      className={`stat-meter-fill ${rawSpentPct > 100 ? "over" : rawSpentPct > 80 ? "warn" : ""}`}
+                      style={{ width: `${Math.min(100, rawSpentPct)}%` }}
+                    />
+                  </div>
+                )}
+                <span className="stat-note">
+                  {monthlyIncome > 0
+                    ? `${rawSpentPct}% of income · ${monthExpenses.length} ${monthExpenses.length === 1 ? "entry" : "entries"}`
+                    : `${monthExpenses.length} ${monthExpenses.length === 1 ? "entry" : "entries"} · ${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
+                </span>
               </div>
 
               <div className="card stat">
-                <div className="stat-icon balance">
-                  <TrendingUp size={20} />
-                </div>
-                <div>
+                <div className="stat-top">
                   <span className="stat-label">Balance Left</span>
-                  <strong className={balance < 0 ? "danger" : "good"}>
-                    {currencySymbol}
-                    {animatedBalance.toFixed(2)}
-                  </strong>
-                  <span className="stat-note">
-                    {balance < 0
-                      ? "Deficit"
-                      : monthlyIncome > 0
-                        ? `Safe ${currencySymbol}${safePerDay.toFixed(2)} / day`
-                        : "Available funds"}
-                  </span>
+                  <div className="stat-icon balance">
+                    <TrendingUp size={17} />
+                  </div>
                 </div>
+                <strong className={balance < 0 ? "danger" : "good"}>
+                  {currencySymbol}
+                  {animatedBalance.toFixed(2)}
+                </strong>
+                <span className="stat-note">
+                  {balance < 0
+                    ? "Over monthly income"
+                    : monthlyIncome > 0
+                      ? `Safe ${currencySymbol}${safePerDay.toFixed(2)} / day`
+                      : "Available funds"}
+                </span>
               </div>
 
               <div className="card stat">
-                <div className="stat-icon savings">
-                  <PiggyBank size={20} />
-                </div>
-                <div>
+                <div className="stat-top">
                   <span className="stat-label">Savings</span>
-                  <strong>
-                    {currencySymbol}
-                    {animatedSavings.toFixed(2)}
-                  </strong>
-                  <span className="stat-note">
-                    {savingsGoal > 0 ? `${savingsPct}% of ${currencySymbol}${savingsGoal} goal` : "No goal set"}
-                  </span>
+                  <div className="stat-icon savings">
+                    <PiggyBank size={17} />
+                  </div>
                 </div>
-              </div>
-
-              <div className="card stat ring-card">
-                <ProgressRing pct={animatedSpentPct} size={86} stroke={8} over={rawSpentPct > 100}>
-                  <strong>{Math.min(999, Math.round(animatedSpentPct * 100))}%</strong>
-                  <span>used</span>
-                </ProgressRing>
-                <div>
-                  <span className="stat-label">Income Used</span>
-                  <strong className={rawSpentPct > 100 ? "danger" : rawSpentPct > 80 ? "warn" : "good"}>
-                    {rawSpentPct > 100 ? "Over" : rawSpentPct > 80 ? "Caution" : "Healthy"}
-                  </strong>
-                  <span className="stat-note">{monthlyIncome > 0 ? `${rawSpentPct}% of income` : "Add income"}</span>
-                </div>
+                <strong>
+                  {currencySymbol}
+                  {animatedSavings.toFixed(2)}
+                </strong>
+                <span className="stat-note">
+                  {savingsGoal > 0 ? `${savingsPct}% of ${currencySymbol}${savingsGoal} goal` : "No goal set"}
+                </span>
               </div>
             </div>
 
             <div className="card quick-add-card">
-              <div className="card-head" style={{ marginBottom: 12 }}>
-                <h2>
-                  <Zap size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                  Quick Add Expense
-                </h2>
+              <div className="card-head" style={{ marginBottom: 14 }}>
+                <div>
+                  <h2>
+                    <Zap size={16} style={{ verticalAlign: "-2px", marginRight: 6, color: "var(--accent)" }} />
+                    Quick Add Expense
+                  </h2>
+                </div>
                 <span className="card-sub">Logs immediately for {todayStr}</span>
               </div>
               <form onSubmit={handleQuickAdd} className="quick-form">
@@ -2176,10 +2712,39 @@ export default function App() {
                 />
                 <input
                   value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder="Description (e.g. Groceries, Presto card)"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuickTitle(val);
+                    if (!val.trim()) {
+                      setQuickCatTouched(false);
+                      setQuickAutoSource("");
+                    } else if (!quickCatTouched) {
+                      const detected = autoCategorizeExpense(val, "", merchantRules);
+                      if (detected.category !== "Other") {
+                        setQuickCategory(detected.category);
+                        setQuickAutoSource(detected.matchSource);
+                      } else {
+                        setQuickAutoSource("");
+                      }
+                    }
+                  }}
+                  placeholder="Description (e.g. Groceries, Rent, Tim Hortons)"
                 />
-                <select value={quickCategory} onChange={(e) => setQuickCategory(e.target.value)}>
+                <select
+                  value={quickCategory}
+                  onChange={(e) => {
+                    setQuickCategory(e.target.value);
+                    setQuickCatTouched(true);
+                    setQuickAutoSource("");
+                  }}
+                  title={
+                    quickAutoSource === "learned"
+                      ? "Matched from your saved merchant rules"
+                      : quickAutoSource === "keyword"
+                        ? "Auto-suggested from description"
+                        : "Select category"
+                  }
+                >
                   {CATEGORIES.map((c) => (
                     <option key={c}>{c}</option>
                   ))}
@@ -2224,12 +2789,12 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <ResponsiveContainer width="100%" height={250}>
+                  <ResponsiveContainer width="100%" height={260}>
                     <AreaChart data={chartView === "daily" ? dailySeries : sixMonthSeries} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
                       <defs>
                         <linearGradient id="spentGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={darkMode ? "#38bdf8" : "#0284c7"} stopOpacity={0.34} />
-                          <stop offset="100%" stopColor={darkMode ? "#38bdf8" : "#0284c7"} stopOpacity={0.02} />
+                          <stop offset="0%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.34} />
+                          <stop offset="100%" stopColor={darkMode ? "#dfc188" : "#9a7437"} stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -2240,7 +2805,7 @@ export default function App() {
                         <Area
                           type="monotone"
                           dataKey={chartView === "daily" ? "Pace" : "Income"}
-                          stroke={darkMode ? "#34d399" : "#059669"}
+                          stroke={darkMode ? "#4ade80" : "#15803d"}
                           strokeDasharray="4 4"
                           strokeWidth={2}
                           fill="transparent"
@@ -2249,7 +2814,7 @@ export default function App() {
                       <Area
                         type="monotone"
                         dataKey="Spent"
-                        stroke={darkMode ? "#38bdf8" : "#0284c7"}
+                        stroke={darkMode ? "#dfc188" : "#9a7437"}
                         strokeWidth={2.5}
                         fill="url(#spentGrad)"
                       />
@@ -2262,7 +2827,7 @@ export default function App() {
                 <div className="card-head">
                   <div>
                     <h3>Category Mix</h3>
-                    <span className="card-sub">Click a category to spotlight</span>
+                    <span className="card-sub">Select a category to spotlight</span>
                   </div>
                   {categoryFilter !== "All" && (
                     <button type="button" className="ghost-btn" style={{ minHeight: 30, padding: "4px 10px", fontSize: 12 }} onClick={() => setCategoryFilter("All")}>
@@ -2278,10 +2843,10 @@ export default function App() {
                 ) : (
                   <>
                     <div className="donut-wrap">
-                      <div style={{ width: 170, height: 170 }}>
+                      <div style={{ width: 165, height: 165 }}>
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
-                            <Pie data={byCategory} dataKey="value" nameKey="name" innerRadius={48} outerRadius={74} paddingAngle={2}>
+                            <Pie data={byCategory} dataKey="value" nameKey="name" innerRadius={46} outerRadius={72} paddingAngle={2}>
                               {byCategory.map((entry, idx) => (
                                 <Cell
                                   key={entry.name}
@@ -2345,121 +2910,34 @@ export default function App() {
                 )}
               </div>
             </div>
-
-            <div className="overview-lower">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Recent Activity</h3>
-                    <span className="card-sub">
-                      Latest {Math.min(5, filtered.length)} of {filtered.length} entries
-                      {categoryFilter !== "All" ? ` in ${categoryFilter}` : ""}
-                    </span>
-                  </div>
-                  <button type="button" className="ghost-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 13 }} onClick={() => setActiveTab("transactions")}>
-                    <span>Full Ledger</span>
-                    <ArrowRight size={14} />
-                  </button>
-                </div>
-
-                {dataLoading ? (
-                  <div>
-                    <div className="skeleton-line" />
-                    <div className="skeleton-line" />
-                    <div className="skeleton-line" />
-                  </div>
-                ) : filtered.length === 0 ? (
-                  <div className="empty-state">
-                    <p>No expenses recorded for this period yet. Use Quick Add above to log your first entry.</p>
-                  </div>
-                ) : (
-                  <div className="ledger-list">{filtered.slice(0, 5).map(renderLedgerRow)}</div>
-                )}
-              </div>
-
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Budget Snapshot</h3>
-                    <span className="card-sub">
-                      {nextUnpaidBill
-                        ? `Next bill: ${nextUnpaidBill.title} (${currencySymbol}${Number(nextUnpaidBill.amount).toFixed(0)} due ${nextUnpaidBill.dueDate})`
-                        : "Monthly category limits"}
-                    </span>
-                  </div>
-                  <button type="button" className="ghost-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 13 }} onClick={() => setActiveTab("budgets")}>
-                    <span>Edit &amp; Bills</span>
-                    <ArrowRight size={14} />
-                  </button>
-                </div>
-
-                <div className="budget-list">
-                  {CATEGORIES.map((cat) => {
-                    const spent = byCategory.find((x) => x.name === cat)?.value || 0;
-                    const limit = budgets[cat] || 0;
-                    const pct = limit > 0 ? Math.min(Math.round((spent / limit) * 100), 100) : 0;
-                    const state = limit > 0 && spent > limit ? "over" : limit > 0 && spent >= limit * 0.8 ? "warn" : "ok";
-                    return (
-                      <div key={cat}>
-                        <div className="budget-item-head">
-                          <span className="budget-name">{cat}</span>
-                          <span className={`budget-nums ${state === "over" ? "danger" : state === "warn" ? "warn" : ""}`}>
-                            {currencySymbol}
-                            {spent.toFixed(0)} / {limit > 0 ? `${currencySymbol}${limit}` : "∞"}
-                          </span>
-                        </div>
-                        <div className="budget-track">
-                          <div className={`budget-fill ${state === "over" ? "over" : state === "warn" ? "warn" : ""}`} style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
           </div>
         )}
 
-        {/* TAB 2: TRANSACTIONS & DAILY SPENDING MAP */}
-        {activeTab === "transactions" && (
-          <div key="transactions" className="tab-stage">
-            <div className="card" style={{ marginBottom: 18 }}>
+        {/* TAB 2: LEDGER */}
+        {activeTab === "ledger" && (
+          <div key="ledger" className="tab-stage">
+            <div className="card">
               <div className="card-head">
                 <div>
-                  <h2>Full Transaction Ledger</h2>
+                  <h2>Transaction Ledger</h2>
                   <span className="card-sub">
-                    Showing {filtered.length} entries · Avg{" "}
+                    Showing {filtered.length} {filtered.length === 1 ? "entry" : "entries"} · Total{" "}
                     <span className="num">
                       {currencySymbol}
-                      {avgFilteredAmount.toFixed(2)}
+                      {filteredTotal.toFixed(2)}
                     </span>
-                    {largestExpense ? (
-                      <>
-                        {" "}· Largest{" "}
-                        <span className="num">
-                          {currencySymbol}
-                          {Number(largestExpense.amount).toFixed(2)}
-                        </span>
-                      </>
-                    ) : null}
-                    {selectedHeatDay ? ` · Day ${activeMonth}-${String(selectedHeatDay).padStart(2, "0")}` : ""}
                   </span>
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {selectedHeatDay && (
-                    <button type="button" className="ghost-btn" onClick={() => setSelectedHeatDay(null)}>
-                      Clear Day Filter
-                    </button>
-                  )}
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                   <label
                     className="ghost-btn"
-                    htmlFor="import-csv-input"
-                    style={{ cursor: "pointer", minHeight: 40, padding: "8px 14px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14 }}
+                    htmlFor="import-statement-input"
+                    style={{ cursor: statementReading ? "wait" : "pointer", minHeight: 40, padding: "8px 16px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5, opacity: statementReading ? 0.6 : 1 }}
                   >
                     <Upload size={15} />
-                    <span>Import CSV</span>
+                    <span>{statementReading ? "Reading Statement..." : "Import CSV / PDF"}</span>
                   </label>
-                  <input id="import-csv-input" type="file" accept=".csv" onChange={importCSV} style={{ display: "none" }} />
+                  <input id="import-statement-input" type="file" accept=".csv,.pdf" onChange={importStatementFile} disabled={statementReading} style={{ display: "none" }} />
                   <button type="button" onClick={() => setShowAddModal(true)}>
                     <Plus size={15} />
                     <span>New Expense</span>
@@ -2473,7 +2951,7 @@ export default function App() {
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search title, account (e.g. MasterCard, Chequing), or category..."
+                    placeholder="Search description, account, or category..."
                   />
                 </div>
                 <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
@@ -2495,7 +2973,7 @@ export default function App() {
                 </select>
               </div>
 
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: 16 }}>
                 <div className="budget-item-head" style={{ marginBottom: 4 }}>
                   <span className="card-sub">
                     Fixed Recurring ({ledgerRatio.fixedPct}% · {currencySymbol}
@@ -2530,71 +3008,142 @@ export default function App() {
                 <div className="ledger-list">{filtered.map(renderLedgerRow)}</div>
               )}
             </div>
-
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <h3>
-                    <Calendar size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                    Daily Spending Map — {formatShortMonth(activeMonth)}
-                  </h3>
-                  <span className="card-sub">Click any day tile to filter the ledger above</span>
-                </div>
-                {selectedHeatDay && (
-                  <button type="button" className="ghost-btn" onClick={() => setSelectedHeatDay(null)}>
-                    Show All Days
-                  </button>
-                )}
-              </div>
-
-              <div className="heatmap-grid">
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                  <div key={d} className="heat-head">
-                    {d}
-                  </div>
-                ))}
-                {Array.from({ length: heatmapData.firstWeekday }).map((_, idx) => (
-                  <div key={`blank-${idx}`} className="heat-day blank" />
-                ))}
-                {Array.from({ length: heatmapData.totalDays }).map((_, idx) => {
-                  const day = idx + 1;
-                  const amt = heatmapData.dayTotals[day] || 0;
-                  const isSelected = selectedHeatDay === day;
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      className={`heat-day heat-${heatLevel(amt)}`}
-                      onClick={() => setSelectedHeatDay(isSelected ? null : day)}
-                      style={{
-                        outline: isSelected ? "2px solid var(--accent)" : "none",
-                        color: amt > 0 ? "var(--ink)" : "var(--ink-dim)",
-                      }}
-                    >
-                      <span>{day}</span>
-                      {amt > 0 && (
-                        <small>
-                          {currencySymbol}
-                          {Math.round(amt)}
-                        </small>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         )}
 
-        {/* TAB 3: BUDGETS & BILLS */}
+        {/* TAB 3: FIXED & LIMITS */}
         {activeTab === "budgets" && (
           <div key="budgets" className="tab-stage">
             <div className="two-col-grid">
               <div className="card">
                 <div className="card-head">
                   <div>
-                    <h2>Category Budget Limits</h2>
-                    <span className="card-sub">Adjust monthly spending caps per category</span>
+                    <h2>Monthly Fixed Expenses</h2>
+                    <span className="card-sub">
+                      {fixedUnpaidCount} unpaid ·{" "}
+                      <span className="num">
+                        {currencySymbol}
+                        {fixedRemainingAmt.toFixed(2)}
+                      </span>{" "}
+                      remaining · Auto-paid from ledger or statement
+                    </span>
+                  </div>
+                </div>
+
+                <div className="preset-strip" aria-label="Quick fixed expense presets">
+                  {FIXED_EXPENSE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="preset-btn"
+                      onClick={() => {
+                        setFixedTitle(preset.value);
+                        fixedAmountRef.current?.focus();
+                      }}
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={addFixedExpense} className="bill-form">
+                  <input
+                    value={fixedTitle}
+                    onChange={(e) => setFixedTitle(e.target.value)}
+                    placeholder="Fixed expense (e.g. Rent, Transportation, Hydro)"
+                    required
+                  />
+                  <input
+                    ref={fixedAmountRef}
+                    type="number"
+                    step="0.01"
+                    value={fixedAmount}
+                    onChange={(e) => setFixedAmount(e.target.value)}
+                    placeholder={currencySymbol}
+                    required
+                  />
+                  <input type="date" value={fixedDue} onChange={(e) => setFixedDue(e.target.value)} required />
+                  <button type="submit">
+                    <Plus size={15} />
+                    <span>Add</span>
+                  </button>
+                </form>
+
+                {fixedExpenses.length === 0 ? (
+                  <div className="empty-state">
+                    <p>
+                      Add your recurring monthly fixed expenses like Rent, Transportation, Internet, or Utilities.
+                      Matching words in your ledger or imported CSV / PDF statements will automatically mark them Paid.
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    {fixedExpenses.map((item) => {
+                      const matchedExp = findMatchingExpenseForFixed(item.title, monthExpenses);
+                      const isOverdue = !item.paid && item.dueDate < todayStr;
+                      return (
+                        <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                            <button
+                              type="button"
+                              className={`bill-check ${item.paid ? "done" : ""}`}
+                              onClick={() => toggleFixedPaid(item)}
+                              aria-label={item.paid ? `Mark ${item.title} unpaid` : `Mark ${item.title} paid`}
+                            >
+                              {item.paid && <Check size={14} />}
+                            </button>
+                            <div style={{ minWidth: 0 }}>
+                              <strong className="bill-title" style={{ display: "block", fontSize: 14 }}>
+                                {item.title}
+                              </strong>
+                              <span
+                                className="mono"
+                                style={{
+                                  fontSize: 12,
+                                  color: item.paid ? "var(--good)" : isOverdue ? "var(--bad)" : "var(--ink-dim)",
+                                }}
+                              >
+                                {item.paid
+                                  ? matchedExp
+                                    ? `Paid · Matched "${matchedExp.title}"`
+                                    : `Paid · ${item.dueDate}`
+                                  : matchedExp
+                                    ? `Match found: "${matchedExp.title}"`
+                                    : `Cycle ${item.dueDate} · ${isOverdue ? "Past due" : "Unpaid"}`}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="row-actions">
+                            <strong className="row-amount">
+                              {currencySymbol}
+                              {Number(item.amount).toFixed(2)}
+                            </strong>
+                            {!item.paid && (
+                              <button
+                                type="button"
+                                className="ghost-btn"
+                                style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
+                                onClick={() => (matchedExp ? toggleFixedPaid(item) : recordFixedAsExpense(item))}
+                              >
+                                {matchedExp ? "Mark Paid" : "Log Paid"}
+                              </button>
+                            )}
+                            <button type="button" className="row-icon-btn del" onClick={() => deleteFixedExpense(item.id)} aria-label={`Delete ${item.title}`}>
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>Category Spending Limits</h2>
+                    <span className="card-sub">Monthly spending caps per category</span>
                   </div>
                 </div>
                 <div>
@@ -2634,270 +3183,26 @@ export default function App() {
                   })}
                 </div>
               </div>
-
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h2>Upcoming Bills</h2>
-                    <span className="card-sub">
-                      {bills.filter((b) => !b.paid).length} unpaid ·{" "}
-                      <span className="num">
-                        {currencySymbol}
-                        {bills
-                          .filter((b) => !b.paid)
-                          .reduce((s, b) => s + Number(b.amount || 0), 0)
-                          .toFixed(2)}
-                      </span>{" "}
-                      due
-                    </span>
-                  </div>
-                </div>
-
-                <form onSubmit={addBill} className="bill-form">
-                  <input value={billTitle} onChange={(e) => setBillTitle(e.target.value)} placeholder="Bill name (e.g. Internet)" required />
-                  <input type="number" step="0.01" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder={currencySymbol} required />
-                  <input type="date" value={billDue} onChange={(e) => setBillDue(e.target.value)} required />
-                  <button type="submit">
-                    <Plus size={15} />
-                    <span>Add</span>
-                  </button>
-                </form>
-
-                {bills.length === 0 ? (
-                  <div className="empty-state">
-                    <p>Track recurring rent, utilities, and subscriptions to avoid missed due dates.</p>
-                  </div>
-                ) : (
-                  <div>
-                    {bills.map((bill) => (
-                      <div key={bill.id} className={`bill-row ${bill.paid ? "paid" : ""}`}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                          <button
-                            type="button"
-                            className={`bill-check ${bill.paid ? "done" : ""}`}
-                            onClick={() => toggleBillPaid(bill)}
-                            aria-label={bill.paid ? `Mark ${bill.title} unpaid` : `Mark ${bill.title} paid`}
-                          >
-                            {bill.paid && <Check size={14} />}
-                          </button>
-                          <div style={{ minWidth: 0 }}>
-                            <strong className="bill-title" style={{ display: "block", fontSize: 14 }}>
-                              {bill.title}
-                            </strong>
-                            <span className="mono" style={{ fontSize: 12, color: !bill.paid && bill.dueDate < todayStr ? "var(--bad)" : "var(--ink-dim)" }}>
-                              Due {bill.dueDate} · {bill.paid ? "Paid" : bill.dueDate < todayStr ? "Overdue" : "Unpaid"}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="row-actions">
-                          <strong className="row-amount">
-                            {currencySymbol}
-                            {Number(bill.amount).toFixed(2)}
-                          </strong>
-                          {!bill.paid && (
-                            <button type="button" className="ghost-btn" style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }} onClick={() => recordBillAsExpense(bill)}>
-                              Log Expense
-                            </button>
-                          )}
-                          <button type="button" className="row-icon-btn del" onClick={() => deleteBill(bill.id)} aria-label={`Delete ${bill.title}`}>
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 4: CASHFLOW LAB */}
-        {activeTab === "lab" && (
-          <div key="lab" className="tab-stage">
-            <div className="sim-grid">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h2>
-                      <SlidersHorizontal size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                      Cashflow Lab
-                    </h2>
-                    <span className="card-sub">Model spending trims and extra savings over time</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
-                    onClick={() => {
-                      setSimTrimPct(15);
-                      setSimExtraSave(0);
-                      setSimMonths(12);
-                    }}
-                  >
-                    <RotateCcw size={13} />
-                    <span>Reset</span>
-                  </button>
+        {/* MODAL: SETTINGS & PREFERENCES */}
+        {showSettingsModal && (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" onClick={() => setShowSettingsModal(false)}>
+            <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+              <div className="card-head" style={{ marginBottom: 4 }}>
+                <div>
+                  <h2 id="settings-modal-title">Workspace Settings</h2>
+                  <span className="card-sub">Theme, swan lake atmosphere, currency, and data</span>
                 </div>
-
-                <div className="slider-field">
-                  <div className="slider-head">
-                    <label htmlFor="sim-trim">Trim Flexible Spending</label>
-                    <span className="num">
-                      {simTrimPct}% (−{currencySymbol}
-                      {simMetrics.freedFromFlex.toFixed(0)}/mo)
-                    </span>
-                  </div>
-                  <input
-                    id="sim-trim"
-                    type="range"
-                    min="0"
-                    max="60"
-                    step="5"
-                    value={simTrimPct}
-                    onChange={(e) => setSimTrimPct(Number(e.target.value))}
-                  />
-                  <span className="card-sub" style={{ fontSize: 12 }}>
-                    Current flexible spend: {currencySymbol}
-                    {periodFlexTotal.toFixed(2)} / period
-                  </span>
-                </div>
-
-                <div className="slider-field">
-                  <div className="slider-head">
-                    <label htmlFor="sim-boost">Extra Monthly Boost</label>
-                    <span className="num">
-                      +{currencySymbol}
-                      {simExtraSave.toLocaleString()}/mo
-                    </span>
-                  </div>
-                  <input
-                    id="sim-boost"
-                    type="range"
-                    min="0"
-                    max="2000"
-                    step="25"
-                    value={simExtraSave}
-                    onChange={(e) => setSimExtraSave(Number(e.target.value))}
-                  />
-                </div>
-
-                <div className="slider-field" style={{ marginBottom: 18 }}>
-                  <div className="slider-head">
-                    <span>Projection Horizon</span>
-                    <span className="num">{simMonths} Months</span>
-                  </div>
-                  <div className="segmented" style={{ width: "fit-content" }}>
-                    {[6, 12, 24].map((m) => (
-                      <button key={m} type="button" className={`seg-btn ${simMonths === m ? "active" : ""}`} onClick={() => setSimMonths(m)}>
-                        {m} Mo
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div style={{ paddingTop: 14, borderTop: "1px solid var(--stroke)" }}>
-                  <div className="section-item-row" style={{ borderTop: "none" }}>
-                    <span>Current Net / Month</span>
-                    <strong className={`num ${simMetrics.baseNet < 0 ? "danger" : "good"}`}>
-                      {currencySymbol}
-                      {simMetrics.baseNet.toFixed(2)}
-                    </strong>
-                  </div>
-                  <div className="section-item-row">
-                    <span>Simulated Net / Month</span>
-                    <strong className={`num ${simMetrics.simNet < 0 ? "danger" : "good"}`}>
-                      {currencySymbol}
-                      {simMetrics.simNet.toFixed(2)}
-                    </strong>
-                  </div>
-                  <div className="section-item-row">
-                    <span>Monthly Boost Gained</span>
-                    <strong className="num" style={{ color: "var(--accent)" }}>
-                      +{currencySymbol}
-                      {simMetrics.gainPerMonth.toFixed(2)}
-                    </strong>
-                  </div>
-                  <div className="section-item-row">
-                    <span>
-                      Goal Runway ({currencySymbol}
-                      {savingsGoal})
-                    </span>
-                    <strong className="num">
-                      {savingsGoal <= 0
-                        ? "Set a Goal above"
-                        : simMetrics.simETA
-                          ? `${simMetrics.simETA} mo${simMetrics.baseETA && simMetrics.simETA < simMetrics.baseETA ? ` (${simMetrics.baseETA - simMetrics.simETA} mo faster)` : ""}`
-                          : "Increase net > 0"}
-                    </strong>
-                  </div>
-                </div>
+                <button type="button" className="icon-btn" onClick={() => setShowSettingsModal(false)} aria-label="Close settings">
+                  <X size={16} />
+                </button>
               </div>
 
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Cumulative Savings Runway ({simMonths} Months)</h3>
-                    <span className="card-sub">
-                      Simulated{" "}
-                      <strong className={`num ${simMetrics.projectedSimulated < 0 ? "danger" : "good"}`}>
-                        {currencySymbol}
-                        {simMetrics.projectedSimulated.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                      </strong>{" "}
-                      vs Baseline{" "}
-                      <span className="num">
-                        {currencySymbol}
-                        {simMetrics.projectedBaseline.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-
-                <ResponsiveContainer width="100%" height={330}>
-                  <AreaChart data={simMetrics.series} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="simGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={darkMode ? "#38bdf8" : "#0284c7"} stopOpacity={0.35} />
-                        <stop offset="100%" stopColor={darkMode ? "#38bdf8" : "#0284c7"} stopOpacity={0.03} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} />
-                    <YAxis tickLine={false} axisLine={false} width={64} tickFormatter={(v) => `${currencySymbol}${v}`} />
-                    <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
-                    <Area
-                      type="monotone"
-                      dataKey="Baseline"
-                      stroke={darkMode ? "#94a3b8" : "#64748b"}
-                      strokeDasharray="4 4"
-                      strokeWidth={2}
-                      fill="transparent"
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="Simulated"
-                      stroke={darkMode ? "#38bdf8" : "#0284c7"}
-                      strokeWidth={2.5}
-                      fill="url(#simGrad)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: SETTINGS */}
-        {activeTab === "settings" && (
-          <div key="settings" className="tab-stage">
-            <div className="settings-grid">
-              <div className="card">
-                <div className="card-head">
-                  <h2>Appearance &amp; Display</h2>
-                  <span className="card-sub">Theme, swan weather mood, and currency</span>
-                </div>
-
-                <div className="field" style={{ marginBottom: 20 }}>
+              <div className="modal-form">
+                <div className="field">
                   <label>Theme Mode</label>
                   <div className="segmented" style={{ width: "fit-content" }}>
                     {[
@@ -2913,11 +3218,11 @@ export default function App() {
                   <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                     {themeMode === "auto"
                       ? "Follows sunrise and sunset at your local coordinates."
-                      : `Locked to ${themeMode === "dark" ? "Midnight Obsidian" : "Silver Pearl"} mode.`}
+                      : `Locked to ${themeMode === "dark" ? "Obsidian Velvet" : "Alabaster Silk"} mode.`}
                   </span>
                 </div>
 
-                <div className="field" style={{ marginBottom: 20 }}>
+                <div className="field">
                   <label>Lake &amp; Swan Weather</label>
                   <div className="segmented" style={{ width: "fit-content", flexWrap: "wrap" }}>
                     {[
@@ -2978,27 +3283,91 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="card">
-                <div className="card-head">
-                  <h2>Account &amp; Data</h2>
-                  <span className="card-sub">Bank CSV import, export, and session</span>
+              <hr className="modal-divider" />
+
+              <div className="field" style={{ marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                  <div>
+                    <label style={{ marginBottom: 2 }}>English Lexicon &amp; Learned Rules</label>
+                    <span style={{ fontSize: 12, color: "var(--ink-dim)" }}>
+                      {`${LEXICON_WORD_COUNT.toLocaleString()} built-in English spending terms · `}
+                      {Object.keys(merchantRules).length === 0
+                        ? "corrections during import or editing are saved here automatically."
+                        : `${Object.keys(merchantRules).length} custom merchant rule${Object.keys(merchantRules).length === 1 ? "" : "s"} remembered`}
+                    </span>
+                  </div>
+                  {Object.keys(merchantRules).length > 0 && (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => setShowLearnedRules((v) => !v)}
+                      >
+                        {showLearnedRules ? "Hide" : "Manage"}
+                      </button>
+                      <button
+                        type="button"
+                        className="danger-ghost-btn"
+                        style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
+                        onClick={clearLearnedRules}
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="field" style={{ marginBottom: 18 }}>
-                  <label>Signed in as</label>
-                  <div style={{ fontWeight: 600 }}>{user.email}</div>
-                </div>
+                {showLearnedRules && Object.keys(merchantRules).length > 0 && (
+                  <div className="csv-preview-list" style={{ maxHeight: 160, marginTop: 10 }}>
+                    {Object.entries(merchantRules).map(([mKey, mCat]) => (
+                      <div
+                        key={mKey}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: "7px 12px",
+                          borderTop: "1px solid var(--stroke)",
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span style={{ fontWeight: 500, color: "var(--ink)" }}>{mKey}</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <span style={{ color: "var(--accent)", fontWeight: 600 }}>{mCat}</span>
+                          <button
+                            type="button"
+                            className="row-icon-btn del"
+                            onClick={() => removeLearnedRule(mKey)}
+                            aria-label={`Remove rule for ${mKey}`}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
+              <hr className="modal-divider" />
+
+              <div className="field" style={{ marginBottom: 14 }}>
+                <label>Signed in as</label>
+                <div style={{ fontWeight: 600 }}>{user.email}</div>
+              </div>
+
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                   <label
                     className="ghost-btn"
-                    htmlFor="settings-import-csv"
-                    style={{ cursor: "pointer", minHeight: 40, padding: "8px 14px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14 }}
+                    htmlFor="settings-import-statement"
+                    style={{ cursor: statementReading ? "wait" : "pointer", minHeight: 40, padding: "8px 16px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5, opacity: statementReading ? 0.6 : 1 }}
                   >
                     <Upload size={15} />
-                    <span>Import Bank CSV</span>
+                    <span>{statementReading ? "Reading..." : "Import CSV / PDF"}</span>
                   </label>
-                  <input id="settings-import-csv" type="file" accept=".csv" onChange={importCSV} style={{ display: "none" }} />
+                  <input id="settings-import-statement" type="file" accept=".csv,.pdf" onChange={importStatementFile} disabled={statementReading} style={{ display: "none" }} />
                   <button type="button" className="ghost-btn" onClick={exportCSV}>
                     <Download size={15} />
                     <span>Export CSV</span>
@@ -3007,11 +3376,11 @@ export default function App() {
                     <Download size={15} />
                     <span>Backup JSON</span>
                   </button>
-                  <button type="button" className="danger-ghost-btn" onClick={signOut}>
-                    <LogOut size={15} />
-                    <span>Sign Out</span>
-                  </button>
                 </div>
+                <button type="button" className="danger-ghost-btn" onClick={signOut}>
+                  <LogOut size={15} />
+                  <span>Sign Out</span>
+                </button>
               </div>
             </div>
           </div>
@@ -3027,12 +3396,34 @@ export default function App() {
                   <X size={16} />
                 </button>
               </div>
-              <p style={{ margin: 0, fontSize: 13, color: "var(--ink-dim)" }}>Add a fixed recurring charge or one-time flexible purchase.</p>
+              <p style={{ margin: 0, fontSize: 13, color: "var(--ink-dim)" }}>Add a fixed monthly charge or one-time purchase.</p>
 
               <form onSubmit={handleAddModalSubmit} className="modal-form">
                 <div className="field">
                   <label htmlFor="modal-title">Description</label>
-                  <input id="modal-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Monthly Apartment Rent" autoFocus required />
+                  <input
+                    id="modal-title"
+                    value={title}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTitle(val);
+                      if (!val.trim()) {
+                        setModalCatTouched(false);
+                        setModalAutoSource("");
+                      } else if (!modalCatTouched) {
+                        const detected = autoCategorizeExpense(val, "", merchantRules);
+                        if (detected.category !== "Other") {
+                          setCategory(detected.category);
+                          setModalAutoSource(detected.matchSource);
+                        } else {
+                          setModalAutoSource("");
+                        }
+                      }
+                    }}
+                    placeholder="e.g. Monthly Apartment Rent"
+                    autoFocus
+                    required
+                  />
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                   <div className="field">
@@ -3046,8 +3437,23 @@ export default function App() {
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                   <div className="field">
-                    <label htmlFor="modal-category">Category</label>
-                    <select id="modal-category" value={category} onChange={(e) => setCategory(e.target.value)}>
+                    <label htmlFor="modal-category">
+                      Category{" "}
+                      {modalAutoSource && (
+                        <span style={{ fontWeight: 500, color: "var(--accent)", marginLeft: 4 }}>
+                          · {modalAutoSource === "learned" ? "Your rule" : "Auto"}
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      id="modal-category"
+                      value={category}
+                      onChange={(e) => {
+                        setCategory(e.target.value);
+                        setModalCatTouched(true);
+                        setModalAutoSource("");
+                      }}
+                    >
                       {CATEGORIES.map((c) => (
                         <option key={c}>{c}</option>
                       ))}
@@ -3083,7 +3489,7 @@ export default function App() {
               <div className="card-head" style={{ marginBottom: 4 }}>
                 <div>
                   <h2 id="wrapped-modal-title">{formatShortMonth(wrappedStats.month)} Wrapped</h2>
-                  <span className="card-sub">Monthly spending &amp; savings highlights</span>
+                  <span className="card-sub">Monthly spending &amp; savings summary</span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <select aria-label="Wrapped month" value={wrappedStats.month} onChange={(e) => setWrappedMonth(e.target.value)} style={{ minHeight: 36, padding: "4px 10px" }}>
@@ -3158,10 +3564,10 @@ export default function App() {
                   className="ghost-btn"
                   onClick={() => {
                     setShowWrappedModal(false);
-                    setActiveTab("lab");
+                    setActiveTab("ledger");
                   }}
                 >
-                  <span>Open Cashflow Lab</span>
+                  <span>View Ledger</span>
                 </button>
                 <button type="button" onClick={() => setShowWrappedModal(false)}>
                   <span>Done</span>
@@ -3171,22 +3577,30 @@ export default function App() {
           </div>
         )}
 
-        {/* MODAL: CSV BANK IMPORT PREVIEW */}
+        {/* MODAL: BANK STATEMENT IMPORT PREVIEW (CSV & PDF) */}
         {csvPreview && (
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="csv-modal-title" onClick={() => !csvImporting && setCsvPreview(null)}>
             <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
               <div className="card-head" style={{ marginBottom: 4 }}>
                 <div>
-                  <h2 id="csv-modal-title">Review Bank CSV Import</h2>
+                  <h2 id="csv-modal-title">
+                    {csvPreview.sourceType === "pdf" ? "Review PDF Statement Import" : "Review Bank CSV Import"}
+                  </h2>
                   <span className="card-sub">
                     {csvPreview.fileName} · {csvPreview.rows.filter((r) => r.selected).length} selected
+                    {csvPreview.rows.filter((r) => r.category === "Other").length > 0
+                      ? ` · ${csvPreview.rows.filter((r) => r.category === "Other").length} need review (edits are remembered)`
+                      : ""}
+                    {csvPreview.rows.filter((r) => r.matchedFixedTitle).length > 0
+                      ? ` · ${csvPreview.rows.filter((r) => r.matchedFixedTitle).length} match fixed expenses`
+                      : ""}
                     {csvPreview.rows.filter((r) => r.isDuplicate).length > 0
                       ? ` · ${csvPreview.rows.filter((r) => r.isDuplicate).length} duplicate${csvPreview.rows.filter((r) => r.isDuplicate).length === 1 ? "" : "s"} unchecked`
                       : ""}
                     {csvPreview.skippedCredits > 0 ? ` · ${csvPreview.skippedCredits} credits skipped` : ""}
                   </span>
                 </div>
-                <button type="button" className="icon-btn" onClick={() => !csvImporting && setCsvPreview(null)} aria-label="Close CSV preview">
+                <button type="button" className="icon-btn" onClick={() => !csvImporting && setCsvPreview(null)} aria-label="Close import preview">
                   <X size={16} />
                 </button>
               </div>
@@ -3208,9 +3622,32 @@ export default function App() {
                       <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                         {r.title}
                       </div>
-                      {(r.isDuplicate || r.autoDetected) && (
-                        <div style={{ fontSize: 11, color: r.isDuplicate ? "var(--warn)" : "var(--accent)" }}>
-                          {r.isDuplicate ? "Possible duplicate" : "Auto-categorized"}
+                      {(r.matchedFixedTitle || r.isDuplicate || r.autoDetected || r.userEdited || r.category === "Other") && (
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: r.matchedFixedTitle
+                              ? "var(--good)"
+                              : r.isDuplicate
+                                ? "var(--warn)"
+                                : r.category === "Other"
+                                  ? "var(--ink-muted)"
+                                  : "var(--accent)",
+                          }}
+                        >
+                          {r.matchedFixedTitle
+                            ? `Matches fixed expense: ${r.matchedFixedTitle} (will mark Paid)`
+                            : r.isDuplicate
+                              ? "Possible duplicate"
+                              : r.userEdited
+                                ? "Saved rule for future imports"
+                                : r.matchSource === "learned"
+                                  ? "Matched saved merchant rule"
+                                  : r.autoDetected
+                                    ? r.matchedTerm
+                                      ? `Matched English term "${r.matchedTerm}"`
+                                      : "Auto-categorized"
+                                    : "Pick a category to teach future imports"}
                         </div>
                       )}
                     </div>
