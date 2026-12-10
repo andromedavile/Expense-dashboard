@@ -43,6 +43,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import ThreeBackground from "./ThreeBackground.jsx";
+import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton.jsx";
 
 const CATEGORIES = ["Food", "Housing", "Transport", "Entertainment", "Shopping", "Other"];
 const FREQUENCIES = ["One-time", "Daily", "Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"];
@@ -1661,6 +1662,7 @@ export default function App() {
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <PWAInstallButton label="Install App" />
             {(locationName || activeWeather.tempC !== null) && (
               <span className="ghost-btn" style={{ cursor: "default", pointerEvents: "none", fontSize: 13 }}>
                 <WeatherIcon weather={activeWeather} dark={darkMode} size={14} />
@@ -1763,6 +1765,7 @@ export default function App() {
             </p>
           </div>
         </main>
+        <OfflineIndicator />
       </div>
     );
   }
@@ -1801,6 +1804,7 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <PWAInstallButton label="Install" />
             <button type="button" onClick={openAddModal}>
               <Plus size={16} />
               <span>Add Expense</span>
@@ -2658,10 +2662,13 @@ export default function App() {
               </div>
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-                <button type="button" className="ghost-btn" onClick={backupJSON}>
-                  <Download size={15} />
-                  <span>Backup JSON</span>
-                </button>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <PWAInstallButton alwaysShowGuide label="Install App" />
+                  <button type="button" className="ghost-btn" onClick={backupJSON}>
+                    <Download size={15} />
+                    <span>Backup JSON</span>
+                  </button>
+                </div>
                 <button type="button" className="danger-ghost-btn" onClick={signOut}>
                   <LogOut size={15} />
                   <span>Sign Out</span>
@@ -2873,6 +2880,7 @@ export default function App() {
             </button>
           </div>
         )}
+        <OfflineIndicator />
       </div>
     </div>
   );
