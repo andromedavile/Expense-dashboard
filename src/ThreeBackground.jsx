@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import * as THREE from "three";
 
 import lakeUrl from "./assets/images/silver_lake_water_1795473108796.jpg";
@@ -67,6 +67,7 @@ const LAKE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uThemeMix;
   uniform float uGust;
+  uniform float uLakeSharp;
   uniform vec2 uParallax;
   uniform float uRain;
   uniform float uSnow;
@@ -151,89 +152,94 @@ const LAKE_FRAG = /* glsl */ `
     float wakeShadow = 0.0;
     float scrAsp = uResolution.x / max(uResolution.y, 1.0);
 
-    // 360-degree directional 3D swan bow wakes
-    for (int i = 0; i < ${SWAN_COUNT}; i++) {
-      vec2 sUv = uSwanUV[i].xy;
-      float sSize = uSwanUV[i].z;
-      float sWake = uSwanUV[i].w;
-      vec2 sDir = uSwanDir[i];
-      if (sWake > 0.01 && sSize > 0.001) {
-        vec2 d = (vUv - sUv) * vec2(scrAsp, 3.6);
-        float dist = length(d) / max(sSize, 0.05);
-        if (dist < 3.0) {
-          vec2 fwd = normalize(sDir + vec2(0.0001));
-          vec2 side = vec2(-fwd.y, fwd.x);
-          float ring = sin(dist * 24.0 - uTime * 3.1 - float(i) * 1.7);
-          float behind = clamp(dot(-d, fwd) / max(sSize * 1.65, 0.06), 0.0, 2.2);
-          float latDist = abs(dot(d, side));
-          float vCone = exp(-abs(latDist - behind * 0.22 * sSize) * 19.0) * smoothstep(0.0, 0.22, behind);
-          float env = exp(-dist * 1.55) * smoothstep(0.03, 0.18, dist) * sWake;
-          vec2 dir = dist > 0.001 ? d / dist : vec2(0.0);
-          float wakeStrength = env * (0.75 + vCone * 1.65);
-          waveOffset += dir * ring * wakeStrength * 0.0032 * sSize;
-          wakeLight += (max(0.0, ring) * env * 0.042 + vCone * env * 0.036);
-          wakeShadow += max(0.0, -ring) * env * 0.055;
+    if (isWater > 0.005) {
+      // 360-degree directional 3D swan bow wakes
+      for (int i = 0; i < ${SWAN_COUNT}; i++) {
+        vec2 sUv = uSwanUV[i].xy;
+        float sSize = uSwanUV[i].z;
+        float sWake = uSwanUV[i].w;
+        vec2 sDir = uSwanDir[i];
+        if (sWake > 0.01 && sSize > 0.001) {
+          vec2 d = (vUv - sUv) * vec2(scrAsp, 3.6);
+          float dist = length(d) / max(sSize, 0.05);
+          if (dist < 3.0) {
+            vec2 fwd = normalize(sDir + vec2(0.0001));
+            vec2 side = vec2(-fwd.y, fwd.x);
+            float ring = sin(dist * 24.0 - uTime * 3.1 - float(i) * 1.7);
+            float behind = clamp(dot(-d, fwd) / max(sSize * 1.65, 0.06), 0.0, 2.2);
+            float latDist = abs(dot(d, side));
+            float vCone = exp(-abs(latDist - behind * 0.22 * sSize) * 19.0) * smoothstep(0.0, 0.22, behind);
+            float env = exp(-dist * 1.55) * smoothstep(0.03, 0.18, dist) * sWake;
+            vec2 dir = dist > 0.001 ? d / dist : vec2(0.0);
+            float wakeStrength = env * (0.75 + vCone * 1.65);
+            waveOffset += dir * ring * wakeStrength * 0.0032 * sSize;
+            wakeLight += (max(0.0, ring) * env * 0.042 + vCone * env * 0.036);
+            wakeShadow += max(0.0, -ring) * env * 0.055;
+          }
         }
       }
-    }
 
-    // Interactive touch / click concentric water splash ripples
-    for (int k = 0; k < ${RIPPLE_COUNT}; k++) {
-      vec4 rip = uRipples[k];
-      if (rip.w > 0.005) {
-        float yFlatten = mix(2.3, 4.6, clamp(rip.y / horizon, 0.0, 1.0));
-        vec2 d = (vUv - rip.xy) * vec2(scrAsp, yFlatten);
-        float dist = length(d);
-        float maxRad = mix(0.26, 0.11, clamp(rip.y / horizon, 0.0, 1.0));
-        float r1 = rip.z * maxRad;
-        float r2 = max(0.0, rip.z - 0.14) * maxRad * 0.85;
-        float band = 0.016 + rip.z * 0.028;
+      // Interactive touch / click concentric water splash ripples
+      for (int k = 0; k < ${RIPPLE_COUNT}; k++) {
+        vec4 rip = uRipples[k];
+        if (rip.w > 0.005) {
+          float yFlatten = mix(2.3, 4.6, clamp(rip.y / horizon, 0.0, 1.0));
+          vec2 d = (vUv - rip.xy) * vec2(scrAsp, yFlatten);
+          float dist = length(d);
+          float maxRad = mix(0.26, 0.11, clamp(rip.y / horizon, 0.0, 1.0));
+          float r1 = rip.z * maxRad;
+          float r2 = max(0.0, rip.z - 0.14) * maxRad * 0.85;
+          float band = 0.016 + rip.z * 0.028;
 
-        float env1 = exp(-pow((dist - r1) / band, 2.0));
-        float env2 = exp(-pow((dist - r2) / (band * 0.85), 2.0)) * 0.65;
-        float fade = (1.0 - rip.z) * rip.w;
+          float env1 = exp(-pow((dist - r1) / band, 2.0));
+          float env2 = exp(-pow((dist - r2) / (band * 0.85), 2.0)) * 0.65;
+          float fade = (1.0 - rip.z) * rip.w;
 
-        if (env1 + env2 > 0.01) {
-          float osc1 = sin((dist - r1) * 145.0) * env1;
-          float osc2 = sin((dist - r2) * 165.0) * env2;
-          float osc = (osc1 + osc2) * fade;
-          vec2 dir = dist > 0.0005 ? d / dist : vec2(0.0);
-          waveOffset += dir * osc * 0.0052;
-          wakeLight += max(0.0, osc) * 0.095;
-          wakeShadow += max(0.0, -osc) * 0.09;
+          if (env1 + env2 > 0.01) {
+            float osc1 = sin((dist - r1) * 145.0) * env1;
+            float osc2 = sin((dist - r2) * 165.0) * env2;
+            float osc = (osc1 + osc2) * fade;
+            vec2 dir = dist > 0.0005 ? d / dist : vec2(0.0);
+            waveOffset += dir * osc * 0.0052;
+            wakeLight += max(0.0, osc) * 0.095;
+            wakeShadow += max(0.0, -osc) * 0.09;
+          }
         }
       }
-    }
 
-    // Procedural raindrop ring impacts across the lake surface
-    if (uRain > 0.03 && isWater > 0.05) {
-      vec2 rainGrid = vec2(vUv.x * scrAsp * 24.0, (horizon - vUv.y) * 44.0);
-      vec2 rCell = floor(rainGrid);
-      vec2 rLoc = fract(rainGrid) - 0.5;
-      float rSeed = hash12(rCell);
-      float dropPhase = fract(uTime * (1.35 + uRain * 0.85) + rSeed * 7.13);
-      if (rSeed < 0.32 + uRain * 0.52) {
-        vec2 dropOff = vec2(hash12(rCell + 3.1) - 0.5, hash12(rCell + 9.7) - 0.5) * 0.42;
-        float rDist = length(rLoc - dropOff);
-        float rRad = dropPhase * 0.42;
-        float rRing = exp(-pow((rDist - rRad) / 0.055, 2.0)) * (1.0 - dropPhase) * smoothstep(0.0, 0.08, dropPhase);
-        float rOsc = sin((rDist - rRad) * 46.0) * rRing * uRain;
-        waveOffset += normalize(rLoc - dropOff + vec2(0.0001)) * rOsc * 0.0018 * (0.35 + 0.65 * depth);
-        wakeLight += max(0.0, rOsc) * (0.14 + 0.16 * uThemeMix);
+      // Procedural raindrop ring impacts across the lake surface
+      if (uRain > 0.03 && isWater > 0.05) {
+        vec2 rainGrid = vec2(vUv.x * scrAsp * 24.0, (horizon - vUv.y) * 44.0);
+        vec2 rCell = floor(rainGrid);
+        vec2 rLoc = fract(rainGrid) - 0.5;
+        float rSeed = hash12(rCell);
+        float dropPhase = fract(uTime * (1.35 + uRain * 0.85) + rSeed * 7.13);
+        if (rSeed < 0.32 + uRain * 0.52) {
+          vec2 dropOff = vec2(hash12(rCell + 3.1) - 0.5, hash12(rCell + 9.7) - 0.5) * 0.42;
+          float rDist = length(rLoc - dropOff);
+          float rRad = dropPhase * 0.42;
+          float rRing = exp(-pow((rDist - rRad) / 0.055, 2.0)) * (1.0 - dropPhase) * smoothstep(0.0, 0.08, dropPhase);
+          float rOsc = sin((rDist - rRad) * 46.0) * rRing * uRain;
+          waveOffset += normalize(rLoc - dropOff + vec2(0.0001)) * rOsc * 0.0018 * (0.35 + 0.65 * depth);
+          wakeLight += max(0.0, rOsc) * (0.14 + 0.16 * uThemeMix);
+        }
       }
     }
 
     vec2 finalUv = clamp(baseUv + waveOffset * isWater, 0.002, 0.998);
-    vec2 px = 1.0 / uTexSize;
     vec3 c0 = texture2D(uLakeTex, finalUv).rgb;
-    vec3 blur = (
-      texture2D(uLakeTex, finalUv + vec2(px.x, 0.0)).rgb +
-      texture2D(uLakeTex, finalUv - vec2(px.x, 0.0)).rgb +
-      texture2D(uLakeTex, finalUv + vec2(0.0, px.y)).rgb +
-      texture2D(uLakeTex, finalUv - vec2(0.0, px.y)).rgb
-    ) * 0.25;
-    float sharpAmt = mix(0.28, 0.62, depth) * isWater + 0.15 * (1.0 - isWater);
-    vec3 sharp = clamp(c0 + (c0 - blur) * sharpAmt, 0.0, 1.0);
+    vec3 sharp = c0;
+    if (uLakeSharp > 0.5) {
+      vec2 px = 1.0 / uTexSize;
+      vec3 blur = (
+        texture2D(uLakeTex, finalUv + vec2(px.x, 0.0)).rgb +
+        texture2D(uLakeTex, finalUv - vec2(px.x, 0.0)).rgb +
+        texture2D(uLakeTex, finalUv + vec2(0.0, px.y)).rgb +
+        texture2D(uLakeTex, finalUv - vec2(0.0, px.y)).rgb
+      ) * 0.25;
+      float sharpAmt = mix(0.28, 0.62, depth) * isWater + 0.15 * (1.0 - isWater);
+      sharp = clamp(c0 + (c0 - blur) * sharpAmt, 0.0, 1.0);
+    }
 
     float luma = dot(sharp, vec3(0.299, 0.587, 0.114));
     vec3 silverPlate = mix(sharp, vec3(luma), 0.94);
@@ -424,7 +430,7 @@ const PARTICLE_FRAG = /* glsl */ `
   }
 `;
 
-export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER }) {
+function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER }) {
   const mountRef = useRef(null);
   const darkRef = useRef(dark);
   const weatherRef = useRef(weather || DEFAULT_WEATHER);
@@ -441,6 +447,7 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const finePointer = window.matchMedia("(pointer: fine)").matches;
+    const isMobile = !finePointer || window.innerWidth <= 900;
 
     const isSoftwareGl = (() => {
       try {
@@ -455,6 +462,7 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
         return false;
       }
     })();
+    const lowSpec = isSoftwareGl || isMobile;
 
     const initW = weatherRef.current || DEFAULT_WEATHER;
     const state = {
@@ -492,18 +500,20 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !lowSpec,
         alpha: false,
-        powerPreference: "high-performance",
+        powerPreference: isMobile ? "default" : "high-performance",
         precision: "highp",
       });
     } catch {
       return undefined;
     }
 
-    const getDpr = () => (isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
+    const getDpr = () => (lowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 2.0));
     const w0 = mount.clientWidth || window.innerWidth;
     const h0 = mount.clientHeight || window.innerHeight;
+    let lastW = w0;
+    let lastH = h0;
     renderer.setPixelRatio(getDpr());
     renderer.setSize(w0, h0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -511,7 +521,7 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     renderer.autoClear = false;
     mount.appendChild(renderer.domElement);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = isMobile ? Math.min(2, renderer.capabilities.getMaxAnisotropy()) : renderer.capabilities.getMaxAnisotropy();
 
     const bgScene = new THREE.Scene();
     const bgCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -533,6 +543,7 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
       uTime: { value: 0 },
       uThemeMix: { value: state.themeMix },
       uGust: { value: 0 },
+      uLakeSharp: { value: isMobile ? 0 : 1 },
       uParallax: { value: new THREE.Vector2(0, 0) },
       uRain: { value: state.rain },
       uSnow: { value: state.snow },
@@ -820,7 +831,7 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     let disposed = false;
 
     Promise.all([loadImage(lakeUrl), loadImage(whiteSwanCleanUrl), loadImage(blackSwanProfileUrl)])
-      .then(([lakeImg, whiteSwanImg, blackSwanImg]) => {
+      .then(async ([lakeImg, whiteSwanImg, blackSwanImg]) => {
         if (disposed) return;
 
         const lakeTex = track(new THREE.Texture(lakeImg));
@@ -830,20 +841,38 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
         lakeUniforms.uLakeTex.value = lakeTex;
         lakeUniforms.uTexSize.value.set(lakeImg.naturalWidth || 1920, lakeImg.naturalHeight || 1080);
 
+        const swanMaxSize = isMobile ? 768 : 1536;
+        const swanGridW = isMobile ? 96 : 224;
+        const swanGridH = isMobile ? 72 : 168;
+        const swanSharpMix = isMobile ? 0 : 1;
+        const swanTexelX = 1 / swanMaxSize;
+        const swanTexelY = 1 / Math.round(swanMaxSize / (1536 / 1152));
+
         const whiteAsset = buildPhoto3DSwanAsset(whiteSwanImg, {
           isBlackBg: true,
           flipX: false,
           trimBottomFrac: 0.024,
           maxAnisotropy: maxAniso,
+          maxSize: swanMaxSize,
+          gridW: swanGridW,
+          gridH: swanGridH,
         });
+        track(whiteAsset.texture);
+        track(whiteAsset.geometry);
+
+        // Yield between heavy image extractions so mobile UI stays responsive
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (disposed) return;
+
         const blackAsset = buildPhoto3DSwanAsset(blackSwanImg, {
           isBlackBg: false,
           flipX: true,
           trimBottomFrac: 0.020,
           maxAnisotropy: maxAniso,
+          maxSize: swanMaxSize,
+          gridW: swanGridW,
+          gridH: swanGridH,
         });
-        track(whiteAsset.texture);
-        track(whiteAsset.geometry);
         track(blackAsset.texture);
         track(blackAsset.geometry);
 
@@ -864,6 +893,8 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
             uWingRouse: { value: 0 },
             uTailWag: { value: 0 },
             uChestLift: { value: 0 },
+            uSharpMix: { value: swanSharpMix },
+            uTexelSize: { value: new THREE.Vector2(swanTexelX, swanTexelY) },
           };
 
           const bodyMat = track(
@@ -1058,6 +1089,8 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     };
 
     const onPointerMove = (e) => {
+      if (!state.isDraggingWater && !finePointer) return;
+
       if (!reducedMotion && finePointer) {
         state.tx = (e.clientX / window.innerWidth - 0.5) * 2;
         state.ty = (e.clientY / window.innerHeight - 0.5) * 2;
@@ -1094,10 +1127,10 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
       state.isDraggingWater = false;
     };
 
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
 
     const readScroll = () => {
       const max = document.documentElement.scrollHeight - window.innerHeight;
@@ -1106,10 +1139,19 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     readScroll();
     window.addEventListener("scroll", readScroll, { passive: true });
 
-    const onResize = () => {
+    let resizeRaf = 0;
+    const applyResize = () => {
+      resizeRaf = 0;
+      if (disposed) return;
       const w = mount.clientWidth || window.innerWidth;
       const h = mount.clientHeight || window.innerHeight;
       if (w <= 0 || h <= 0) return;
+      if (isMobile && w === lastW && Math.abs(h - lastH) < 96) {
+        readScroll();
+        return;
+      }
+      lastW = w;
+      lastH = h;
       const dpr = getDpr();
       camera.aspect = w / h;
       camera.fov = camera.aspect < 0.75 ? 50 : camera.aspect < 1.1 ? 45 : 42;
@@ -1121,6 +1163,10 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
       wUniforms.uDpr.value = dpr;
       readScroll();
     };
+    const onResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(applyResize);
+    };
     window.addEventListener("resize", onResize);
     window.__burst = () => {
       state.gust = 1.0;
@@ -1128,6 +1174,9 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
 
     const clock = new THREE.Clock();
     let frameId = 0;
+    let mobileFrameParity = 0;
+    let hadWeatherParticles = false;
+    let hadActiveParticles = false;
 
     function afterDraw(cb) {
       const gl = renderer.getContext();
@@ -1151,6 +1200,19 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
 
     const animate = () => {
       if (disposed) return;
+
+      if (document.hidden) {
+        frameId = 0;
+        return;
+      }
+
+      if (isMobile && !state.isDraggingWater) {
+        mobileFrameParity = (mobileFrameParity + 1) & 1;
+        if (mobileFrameParity === 1) {
+          frameId = requestAnimationFrame(animate);
+          return;
+        }
+      }
 
       const rawDt = Math.min(clock.getDelta(), 0.08);
       const dt = reducedMotion ? rawDt * 0.25 : rawDt;
@@ -1242,80 +1304,85 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
               : -1;
       const weatherDensity =
         activeWeatherMode === 1
-          ? Math.round(WEATHER_PARTICLES * (0.28 + state.snow * 0.72))
+          ? Math.round(WEATHER_PARTICLES * (isMobile ? 0.45 : 1) * (0.28 + state.snow * 0.72))
           : activeWeatherMode === 0
-            ? Math.round(WEATHER_PARTICLES * (0.35 + state.rain * 0.65))
+            ? Math.round(WEATHER_PARTICLES * (isMobile ? 0.45 : 1) * (0.35 + state.rain * 0.65))
             : activeWeatherMode === 2
-              ? Math.round(WEATHER_PARTICLES * (0.20 + state.wind * 0.45))
+              ? Math.round(WEATHER_PARTICLES * (isMobile ? 0.45 : 1) * (0.20 + state.wind * 0.45))
               : 0;
 
-      for (let k = 0; k < WEATHER_PARTICLES; k++) {
-        const i3 = k * 3;
-        if (k >= weatherDensity || activeWeatherMode < 0) {
-          wAlpha[k] = 0;
-          continue;
-        }
-        wKind[k] = activeWeatherMode;
-        if (activeWeatherMode === 0) {
-          // Rain streaks slanted by local wind
-          const fallSpeed = 12.5 + state.rain * 6.5 + (wSeed[k] % 3.5);
-          const vx = windVecX * (1.2 + state.wind * 4.8);
-          const vz = windVecZ * (0.5 + state.wind * 1.6);
-          wPos[i3] += vx * rawDt;
-          wPos[i3 + 1] -= fallSpeed * rawDt;
-          wPos[i3 + 2] += vz * rawDt;
-          wSize[k] = 16.0 + state.rain * 10.0;
-          wTilt[k] = Math.atan2(vx, fallSpeed);
-          wAlpha[k] = (0.30 + state.rain * 0.36) * Math.min(1, wPos[i3 + 1] * 2.5);
-          if (wPos[i3 + 1] <= 0.02) {
-            if (Math.random() < 0.05 + state.rain * 0.07) {
-              spawnParticle(0, wPos[i3], 0.03, wPos[i3 + 2], (Math.random() - 0.5) * 0.4, 0.8 + Math.random() * 0.5, 0, 3.8, 0.38, 1.0);
+      if (weatherDensity > 0 || hadWeatherParticles) {
+        for (let k = 0; k < WEATHER_PARTICLES; k++) {
+          const i3 = k * 3;
+          if (k >= weatherDensity || activeWeatherMode < 0) {
+            wAlpha[k] = 0;
+            continue;
+          }
+          wKind[k] = activeWeatherMode;
+          if (activeWeatherMode === 0) {
+            // Rain streaks slanted by local wind
+            const fallSpeed = 12.5 + state.rain * 6.5 + (wSeed[k] % 3.5);
+            const vx = windVecX * (1.2 + state.wind * 4.8);
+            const vz = windVecZ * (0.5 + state.wind * 1.6);
+            wPos[i3] += vx * rawDt;
+            wPos[i3 + 1] -= fallSpeed * rawDt;
+            wPos[i3 + 2] += vz * rawDt;
+            wSize[k] = 16.0 + state.rain * 10.0;
+            wTilt[k] = Math.atan2(vx, fallSpeed);
+            wAlpha[k] = (0.30 + state.rain * 0.36) * Math.min(1, wPos[i3 + 1] * 2.5);
+            if (wPos[i3 + 1] <= 0.02) {
+              if (Math.random() < 0.05 + state.rain * 0.07) {
+                spawnParticle(0, wPos[i3], 0.03, wPos[i3 + 2], (Math.random() - 0.5) * 0.4, 0.8 + Math.random() * 0.5, 0, 3.8, 0.38, 1.0);
+              }
+              wPos[i3] = (Math.random() - 0.5) * 26 - windVecX * 2.5;
+              wPos[i3 + 1] = 6.5 + Math.random() * 2.5;
+              wPos[i3 + 2] = -2.5 - Math.random() * 20;
             }
-            wPos[i3] = (Math.random() - 0.5) * 26 - windVecX * 2.5;
-            wPos[i3 + 1] = 6.5 + Math.random() * 2.5;
-            wPos[i3 + 2] = -2.5 - Math.random() * 20;
-          }
-        } else if (activeWeatherMode === 1) {
-          // Drifting snowfall pushed gently by wind + flutter
-          const fallSpeed = 0.85 + state.snow * 0.65 + (wSeed[k] % 0.4);
-          const flutter = Math.sin(t * 1.8 + wSeed[k]) * 0.55;
-          wPos[i3] += (windVecX * (0.45 + state.wind * 2.2) + flutter) * rawDt;
-          wPos[i3 + 1] -= fallSpeed * rawDt;
-          wPos[i3 + 2] += windVecZ * (0.25 + state.wind * 0.8) * rawDt;
-          wSize[k] = 7.5 + (wSeed[k] % 6.5);
-          wTilt[k] = 0;
-          wAlpha[k] = (0.45 + state.snow * 0.42) * Math.min(1, wPos[i3 + 1] * 2.2);
-          if (wPos[i3 + 1] <= 0.02) {
-            wPos[i3] = (Math.random() - 0.5) * 26 - windVecX * 2.0;
-            wPos[i3 + 1] = 6.0 + Math.random() * 2.5;
-            wPos[i3 + 2] = -2.5 - Math.random() * 20;
-          }
-        } else {
-          // Windy lake mist / spray skimming low above the water
-          wPos[i3] += windVecX * (2.6 + state.wind * 4.4) * rawDt;
-          wPos[i3 + 1] = 0.14 + Math.abs(Math.sin(t * 1.4 + wSeed[k])) * 0.75;
-          wPos[i3 + 2] += windVecZ * (0.9 + state.wind * 1.4) * rawDt;
-          wSize[k] = 22.0 + (wSeed[k] % 14.0);
-          wTilt[k] = 0;
-          wAlpha[k] = 0.12 + state.wind * 0.18;
-          if (Math.abs(wPos[i3]) > 14 || wPos[i3 + 2] > -2.0 || wPos[i3 + 2] < -24) {
-            wPos[i3] = -Math.sign(windVecX || 1) * (10 + Math.random() * 4);
-            wPos[i3 + 2] = -3.0 - Math.random() * 19;
+          } else if (activeWeatherMode === 1) {
+            // Drifting snowfall pushed gently by wind + flutter
+            const fallSpeed = 0.85 + state.snow * 0.65 + (wSeed[k] % 0.4);
+            const flutter = Math.sin(t * 1.8 + wSeed[k]) * 0.55;
+            wPos[i3] += (windVecX * (0.45 + state.wind * 2.2) + flutter) * rawDt;
+            wPos[i3 + 1] -= fallSpeed * rawDt;
+            wPos[i3 + 2] += windVecZ * (0.25 + state.wind * 0.8) * rawDt;
+            wSize[k] = 7.5 + (wSeed[k] % 6.5);
+            wTilt[k] = 0;
+            wAlpha[k] = (0.45 + state.snow * 0.42) * Math.min(1, wPos[i3 + 1] * 2.2);
+            if (wPos[i3 + 1] <= 0.02) {
+              wPos[i3] = (Math.random() - 0.5) * 26 - windVecX * 2.0;
+              wPos[i3 + 1] = 6.0 + Math.random() * 2.5;
+              wPos[i3 + 2] = -2.5 - Math.random() * 20;
+            }
+          } else {
+            // Windy lake mist / spray skimming low above the water
+            wPos[i3] += windVecX * (2.6 + state.wind * 4.4) * rawDt;
+            wPos[i3 + 1] = 0.14 + Math.abs(Math.sin(t * 1.4 + wSeed[k])) * 0.75;
+            wPos[i3 + 2] += windVecZ * (0.9 + state.wind * 1.4) * rawDt;
+            wSize[k] = 22.0 + (wSeed[k] % 14.0);
+            wTilt[k] = 0;
+            wAlpha[k] = 0.12 + state.wind * 0.18;
+            if (Math.abs(wPos[i3]) > 14 || wPos[i3 + 2] > -2.0 || wPos[i3 + 2] < -24) {
+              wPos[i3] = -Math.sign(windVecX || 1) * (10 + Math.random() * 4);
+              wPos[i3 + 2] = -3.0 - Math.random() * 19;
+            }
           }
         }
+        wPosAttr.needsUpdate = true;
+        wSizeAttr.needsUpdate = true;
+        wAlphaAttr.needsUpdate = true;
+        wKindAttr.needsUpdate = true;
+        wTiltAttr.needsUpdate = true;
+        hadWeatherParticles = weatherDensity > 0;
       }
-      wPosAttr.needsUpdate = true;
-      wSizeAttr.needsUpdate = true;
-      wAlphaAttr.needsUpdate = true;
-      wKindAttr.needsUpdate = true;
-      wTiltAttr.needsUpdate = true;
 
       // Update particles (droplets, floating feathers, feeding crumbs)
+      let anyParticleAlive = false;
       for (let k = 0; k < MAX_PARTICLES; k++) {
         if (pLife[k] >= pMaxLife[k] || pMaxLife[k] <= 0) {
           pAlpha[k] = 0;
           continue;
         }
+        anyParticleAlive = true;
         pLife[k] += rawDt;
         const progress = Math.min(1, pLife[k] / pMaxLife[k]);
         const i3 = k * 3;
@@ -1377,9 +1444,12 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
           pAlpha[k] = Math.max(0, 1.0 - Math.pow(progress, 2.5));
         }
       }
-      pPosAttr.needsUpdate = true;
-      pAlphaAttr.needsUpdate = true;
-      pAngleAttr.needsUpdate = true;
+      if (anyParticleAlive || hadActiveParticles) {
+        pPosAttr.needsUpdate = true;
+        pAlphaAttr.needsUpdate = true;
+        pAngleAttr.needsUpdate = true;
+        hadActiveParticles = anyParticleAlive;
+      }
 
       const aspectFactor = Math.max(0.75, camera.aspect / 1.77);
 
@@ -1749,13 +1819,23 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
       }
     };
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && !disposed && !frameId) {
+        clock.getDelta();
+        frameId = requestAnimationFrame(animate);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     animate();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(resizeRaf);
       clearTimeout(frameId);
       document.body.style.cursor = "";
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
@@ -1778,3 +1858,5 @@ export default function ThreeBackground({ dark = true, weather = DEFAULT_WEATHER
     </>
   );
 }
+
+export default memo(ThreeBackground);

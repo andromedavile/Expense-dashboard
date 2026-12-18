@@ -10,10 +10,10 @@
 :root {
   /* Dark Mode: Deep Velvet Obsidian */
   --bg-deep: #070a10;
-  --surface: rgba(11, 15, 23, 0.78);
-  --surface-elevated: rgba(16, 22, 34, 0.92);
-  --surface-subtle: rgba(255, 255, 255, 0.04);
-  --input-bg: rgba(8, 11, 17, 0.72);
+  --surface: rgba(11, 15, 23, 0.87);
+  --surface-elevated: rgba(16, 22, 34, 0.94);
+  --surface-subtle: rgba(255, 255, 255, 0.045);
+  --input-bg: rgba(8, 11, 17, 0.78);
   --stroke: rgba(226, 232, 240, 0.11);
   --stroke-strong: rgba(226, 232, 240, 0.24);
 
@@ -47,10 +47,10 @@
 /* Light Mode: Warm Alabaster Silk */
 .app:not(.dark) {
   --bg-deep: #e2e5ea;
-  --surface: rgba(251, 250, 248, 0.85);
-  --surface-elevated: rgba(255, 255, 255, 0.96);
-  --surface-subtle: rgba(15, 23, 42, 0.036);
-  --input-bg: rgba(255, 255, 255, 0.9);
+  --surface: rgba(251, 250, 248, 0.91);
+  --surface-elevated: rgba(255, 255, 255, 0.97);
+  --surface-subtle: rgba(15, 23, 42, 0.04);
+  --input-bg: rgba(255, 255, 255, 0.94);
   --stroke: rgba(17, 24, 39, 0.09);
   --stroke-strong: rgba(17, 24, 39, 0.2);
 
@@ -164,8 +164,6 @@ h1, h2, h3, h4 {
   justify-content: space-between;
   gap: 32px;
   background: var(--surface);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
   border: 1px solid var(--stroke);
   border-radius: var(--radius);
   padding: 14px 24px;
@@ -285,6 +283,7 @@ button {
   gap: 8px;
   white-space: nowrap;
   flex-shrink: 0;
+  touch-action: manipulation;
   transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease, border-color 0.16s ease;
 }
 
@@ -356,6 +355,7 @@ select {
   color: var(--ink);
   font-size: 13.5px;
   font-family: inherit;
+  touch-action: manipulation;
   transition: border-color 0.16s ease, background 0.16s ease;
 }
 
@@ -377,8 +377,6 @@ select:focus {
   justify-content: space-between;
   gap: 18px;
   background: var(--surface);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
   border: 1px solid var(--stroke);
   border-radius: var(--radius);
   padding: 20px 24px;
@@ -487,8 +485,6 @@ select:focus {
 /* --- CARD SURFACE (SINGLE ELEVATION + SPECULAR TOP RIM) --- */
 .card {
   background: var(--surface);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
   border: 1px solid var(--stroke);
   border-radius: var(--radius);
   padding: 24px;
@@ -1252,8 +1248,6 @@ select:focus {
   width: 100%;
   max-width: 420px;
   background: var(--surface);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
   border: 1px solid var(--stroke-strong);
   border-radius: 22px;
   padding: 30px;
@@ -1341,6 +1335,14 @@ select:focus {
   .charts-grid,
   .settings-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px), (hover: none) {
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(5, 8, 15, 0.78);
   }
 }
 

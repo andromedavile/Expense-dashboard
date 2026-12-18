@@ -1,8 +1,8 @@
 import * as THREE from "three";
 
 const ASPECT_OUT = 1536 / 1152; // 4:3
-const GRID_W = 224;
-const GRID_H = 168;
+const DEFAULT_GRID_W = 224;
+const DEFAULT_GRID_H = 168;
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -41,10 +41,21 @@ export function createContactShadowTexture() {
  * and inflates the exact silhouette into a symmetrical watertight 3D volumetric
  * buffer geometry via 2D Euclidean distance transform.
  */
-export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, trimBottomFrac = 0.012, maxAnisotropy = 8 } = {}) {
+export function buildPhoto3DSwanAsset(
+  img,
+  {
+    isBlackBg = false,
+    flipX = false,
+    trimBottomFrac = 0.012,
+    maxAnisotropy = 8,
+    maxSize = 1536,
+    gridW = DEFAULT_GRID_W,
+    gridH = DEFAULT_GRID_H,
+  } = {}
+) {
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
-  const targetW = Math.min(1536, srcW);
+  const targetW = Math.min(maxSize, srcW);
   const scale = targetW / srcW;
   const targetH = Math.max(1, Math.round(srcH * scale));
 
@@ -316,8 +327,8 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
   const sw = Math.max(1, maxX - minX + 1);
   const sh = Math.max(1, trimmedMaxY - minY + 1);
 
-  const outW = 1536;
-  const outH = 1152;
+  const outW = maxSize;
+  const outH = Math.round(maxSize / ASPECT_OUT);
   const fitScale = Math.min((outW * 0.8) / sw, (outH * 0.88) / sh);
   const drawW = sw * fitScale;
   const drawH = sh * fitScale;
@@ -356,8 +367,8 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
     finalRgba[i4 + 3] = outAlphaPx[i4];
   }
 
-  const gridPxW = GRID_W + 1;
-  const gridPxH = GRID_H + 1;
+  const gridPxW = gridW + 1;
+  const gridPxH = gridH + 1;
   const maskCanvas = document.createElement("canvas");
   maskCanvas.width = gridPxW;
   maskCanvas.height = gridPxH;
@@ -443,7 +454,7 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
 
   // Compute canonical 3D positions (+X right side, -X left side) facing +Z, bottom y = 0
   const worldScaleZ = ASPECT_OUT; // width 1.333 when height = 1.0
-  const worldPerCell = worldScaleZ / GRID_W;
+  const worldPerCell = worldScaleZ / gridW;
   const halfThick = new Float32Array(gTotal);
 
   for (let i = 0; i < gTotal; i++) {
@@ -459,8 +470,8 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
 
   // Identify active grid cells (any corner inside silhouette)
   const activeCells = [];
-  for (let iy = 0; iy < GRID_H; iy++) {
-    for (let ix = 0; ix < GRID_W; ix++) {
+  for (let iy = 0; iy < gridH; iy++) {
+    for (let ix = 0; ix < gridW; ix++) {
       const a = iy * gridPxW + ix;
       const b = a + 1;
       const c = a + gridPxW;
@@ -476,9 +487,9 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
   const vertUv = new Float32Array(gTotal * 2 * 2);
 
   for (let iy = 0; iy < gridPxH; iy++) {
-    const baseV = iy / GRID_H;
+    const baseV = iy / gridH;
     for (let ix = 0; ix < gridPxW; ix++) {
-      const baseU = ix / GRID_W;
+      const baseU = ix / gridW;
       const gIdx = iy * gridPxW + ix;
       const hx = halfThick[gIdx];
       let u = baseU;
@@ -509,8 +520,8 @@ export function buildPhoto3DSwanAsset(img, { isBlackBg = false, flipX = false, t
             const aIn = alphaGrid[np];
             const denom = aIn - aOut;
             const frac = denom > 0.01 ? Math.max(0.05, Math.min(0.95, (0.48 - aOut) / denom)) : 0.5;
-            sumU += baseU + (neighbors[n][0] / GRID_W) * frac;
-            sumV += baseV + (neighbors[n][1] / GRID_H) * frac;
+            sumU += baseU + (neighbors[n][0] / gridW) * frac;
+            sumV += baseV + (neighbors[n][1] / gridH) * frac;
             hits++;
           }
         }
@@ -690,6 +701,8 @@ export const SWAN_3D_PHOTO_FRAG = /* glsl */ `
   uniform float uHoverGlow;
   uniform float uTime;
   uniform float uPhase;
+  uniform float uSharpMix;
+  uniform vec2 uTexelSize;
 
   varying vec2 vUv;
   varying vec3 vWorldNorm;
@@ -697,8 +710,9 @@ export const SWAN_3D_PHOTO_FRAG = /* glsl */ `
   varying vec3 vViewDir;
 
   vec4 sampleSharp(sampler2D tex, vec2 uv) {
-    vec2 tx = vec2(1.0 / 1536.0, 1.0 / 1152.0);
     vec4 c = texture2D(tex, uv);
+    if (uSharpMix <= 0.01) return c;
+    vec2 tx = uTexelSize;
     vec3 blur = (
       texture2D(tex, uv + vec2(tx.x, 0.0)).rgb +
       texture2D(tex, uv - vec2(tx.x, 0.0)).rgb +
@@ -706,7 +720,7 @@ export const SWAN_3D_PHOTO_FRAG = /* glsl */ `
       texture2D(tex, uv - vec2(0.0, tx.y)).rgb
     ) * 0.25;
     float edgeGuard = smoothstep(0.76, 0.98, c.a);
-    c.rgb = clamp(c.rgb + (c.rgb - blur) * (0.24 * edgeGuard), 0.0, 1.0);
+    c.rgb = clamp(c.rgb + (c.rgb - blur) * (0.24 * edgeGuard * uSharpMix), 0.0, 1.0);
     return c;
   }
 

@@ -321,34 +321,44 @@ function formatShortMonth(ym) {
   return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
-function useCountUp(target, duration = 700) {
-  const [value, setValue] = useState(0);
-  const shownRef = useRef(0);
+function formatMoneyAmount(v, currencySymbol, signed) {
+  const abs = Math.abs(v).toFixed(2);
+  return signed && v < 0 ? `-${currencySymbol}${abs}` : `${currencySymbol}${abs}`;
+}
+
+function AnimatedAmount({ value, currencySymbol, signed = false }) {
+  const spanRef = useRef(null);
+  const shownRef = useRef(value);
+
   useEffect(() => {
+    const el = spanRef.current;
+    if (!el) return;
     const reduceMotion =
       typeof window !== "undefined" &&
       window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const from = shownRef.current;
-    if (reduceMotion || from === target) {
-      shownRef.current = target;
-      setValue(target);
+    if (reduceMotion || from === value) {
+      shownRef.current = value;
+      el.textContent = formatMoneyAmount(value, currencySymbol, signed);
       return;
     }
-    let raf;
+    let raf = 0;
     const start = performance.now();
+    const duration = 500;
     const tick = (now) => {
       const p = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - p, 3);
-      const v = from + (target - from) * eased;
+      const v = from + (value - from) * eased;
       shownRef.current = v;
-      setValue(v);
+      el.textContent = formatMoneyAmount(v, currencySymbol, signed);
       if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [target, duration]);
-  return value;
+  }, [value, currencySymbol, signed]);
+
+  return <span ref={spanRef}>{formatMoneyAmount(value, currencySymbol, signed)}</span>;
 }
 
 function ChartTooltip({ active, payload, label, currencySymbol }) {
@@ -1219,11 +1229,6 @@ export default function App() {
     };
   }, [spotlightCatName, monthExpenses]);
 
-  // Animated KPIs
-  const animatedIncome = useCountUp(totalIncome);
-  const animatedTotal = useCountUp(total);
-  const animatedBalance = useCountUp(balance);
-  const animatedSavings = useCountUp(savings);
   const rawSpentPct = totalIncome > 0 ? Math.round((total / totalIncome) * 100) : 0;
 
   // Month-End Wrapped Calculations
@@ -1745,9 +1750,7 @@ export default function App() {
               <div>
                 <span className="pulse-kicker">Balance Left</span>
                 <div className={`pulse-balance num ${balance < 0 ? "danger" : ""}`}>
-                  {balance < 0 ? "-" : ""}
-                  {currencySymbol}
-                  {Math.abs(animatedBalance).toFixed(2)}
+                  <AnimatedAmount value={balance} currencySymbol={currencySymbol} signed />
                 </div>
               </div>
               <div className="pulse-status">
@@ -1780,8 +1783,7 @@ export default function App() {
               <div className="pulse-metric">
                 <span className="pulse-metric-label">{extraIncome > 0 ? "Total Income" : "Monthly Income"}</span>
                 <strong className="num">
-                  {currencySymbol}
-                  {animatedIncome.toFixed(2)}
+                  <AnimatedAmount value={totalIncome} currencySymbol={currencySymbol} />
                 </strong>
                 <span className="pulse-metric-sub">
                   {extraIncome > 0
@@ -1795,8 +1797,7 @@ export default function App() {
               <div className="pulse-metric">
                 <span className="pulse-metric-label">{monthFilter === "All" ? "Spent This Month" : "Total Spent"}</span>
                 <strong className="num">
-                  {currencySymbol}
-                  {animatedTotal.toFixed(2)}
+                  <AnimatedAmount value={total} currencySymbol={currencySymbol} />
                 </strong>
                 <span className="pulse-metric-sub">
                   {monthFilter === "All"
@@ -1824,8 +1825,7 @@ export default function App() {
               <div className="pulse-metric">
                 <span className="pulse-metric-label">Savings</span>
                 <strong className="num">
-                  {currencySymbol}
-                  {animatedSavings.toFixed(2)}
+                  <AnimatedAmount value={savings} currencySymbol={currencySymbol} />
                 </strong>
                 <span className="pulse-metric-sub">
                   {savingsGoal > 0 ? `${savingsPct}% of ${currencySymbol}${savingsGoal}` : "No goal set"}
