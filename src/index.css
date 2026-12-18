@@ -492,12 +492,8 @@ select:focus {
   gap: 10px;
 }
 
-/* --- PRIORITY ZONE 1: CASHFLOW PULSE & QUICK LOG --- */
-.priority-deck {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 20px;
-  align-items: stretch;
+/* --- PRIORITY ZONE 1: FULL-WIDTH CASHFLOW PULSE BANNER --- */
+.pulse-banner {
   margin-bottom: 20px;
 }
 
@@ -624,24 +620,21 @@ select:focus {
 .danger { color: var(--bad) !important; }
 .warn { color: var(--warn) !important; }
 
-/* --- QUICK LOG EXPENSE --- */
-.quick-add-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.quick-form {
+/* --- INLINE EXPENSE ENTRY INSIDE TRANSACTION LEDGER --- */
+.ledger-add-form {
   display: grid;
   grid-template-columns: 132px 1fr;
   gap: 10px;
   align-items: center;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--stroke);
 }
 
-.quick-form-actions {
+.ledger-add-actions {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr 152px auto auto;
   gap: 10px;
   align-items: center;
 }
@@ -658,18 +651,10 @@ select:focus {
   color: var(--accent);
 }
 
-.quick-form-note {
-  margin: 12px 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--stroke);
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
 /* --- PRIORITY ZONE 2: OPERATIONS (LEDGER & FIXED BILLS) --- */
 .operations-grid {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
+  grid-template-columns: 1.5fr 1fr;
   gap: 20px;
   align-items: start;
   margin-bottom: 20px;
@@ -1296,7 +1281,6 @@ select:focus {
 
 /* --- RESPONSIVE BREAKPOINTS --- */
 @media (max-width: 1060px) {
-  .priority-deck,
   .operations-grid,
   .charts-grid,
   .settings-grid {
@@ -1326,6 +1310,9 @@ select:focus {
     grid-template-columns: 1fr;
     justify-items: center;
   }
+  .ledger-add-actions {
+    grid-template-columns: 1fr 1fr;
+  }
   .bill-form,
   .edit-inline {
     grid-template-columns: 1fr;
@@ -1336,8 +1323,8 @@ select:focus {
   .wrapped-grid {
     grid-template-columns: 1fr;
   }
-  .quick-form,
-  .quick-form-actions {
+  .ledger-add-form,
+  .ledger-add-actions {
     grid-template-columns: 1fr;
   }
 }

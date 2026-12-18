@@ -594,22 +594,15 @@ export default function App() {
   const [typeFilter, setTypeFilter] = useState("All");
   const [sortBy, setSortBy] = useState("newest");
 
-  // Quick Add & Add Modal Form
-  const [quickAmount, setQuickAmount] = useState("");
-  const [quickTitle, setQuickTitle] = useState("");
-  const [quickCategory, setQuickCategory] = useState("Food");
-  const [quickCatTouched, setQuickCatTouched] = useState(false);
-  const [quickAutoSuggested, setQuickAutoSuggested] = useState(false);
-  const [quickIsFixed, setQuickIsFixed] = useState(false);
-
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState("Food");
-  const [modalCatTouched, setModalCatTouched] = useState(false);
-  const [modalAutoSuggested, setModalAutoSuggested] = useState(false);
-  const [date, setDate] = useState(todayStr);
-  const [frequency, setFrequency] = useState("One-time");
+  // Unified Inline Ledger Expense Form
+  const ledgerAmountInputRef = useRef(null);
+  const [ledgerAmount, setLedgerAmount] = useState("");
+  const [ledgerTitle, setLedgerTitle] = useState("");
+  const [ledgerCategory, setLedgerCategory] = useState("Food");
+  const [ledgerCatTouched, setLedgerCatTouched] = useState(false);
+  const [ledgerAutoSuggested, setLedgerAutoSuggested] = useState(false);
+  const [ledgerDate, setLedgerDate] = useState(todayStr);
+  const [ledgerIsFixed, setLedgerIsFixed] = useState(false);
 
   // Inline Edit
   const [editingId, setEditingId] = useState(null);
@@ -719,10 +712,6 @@ export default function App() {
         setShowCurrencyDropdown(false);
         return;
       }
-      if (showAddModal) {
-        setShowAddModal(false);
-        return;
-      }
       if (showSettingsModal) {
         setShowSettingsModal(false);
         return;
@@ -737,7 +726,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showCurrencyDropdown, showAddModal, showSettingsModal, showWrappedModal, editingId]);
+  }, [showCurrencyDropdown, showSettingsModal, showWrappedModal, editingId]);
 
   // Close currency dropdown when clicking outside
   useEffect(() => {
@@ -847,14 +836,15 @@ export default function App() {
     setEditingId(null);
     setError("");
     setShowSettingsModal(false);
-    setShowAddModal(false);
     setShowWrappedModal(false);
   };
 
-  const openAddModal = () => {
-    setDate(todayStr);
+  const focusLedgerAdd = () => {
     setError("");
-    setShowAddModal(true);
+    document.getElementById("ledger-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => {
+      ledgerAmountInputRef.current?.focus();
+    }, 220);
   };
 
   // CRUD: Expenses
@@ -896,43 +886,22 @@ export default function App() {
     }
   };
 
-  const handleQuickAdd = (e) => {
+  const handleLedgerAddSubmit = (e) => {
     e.preventDefault();
-    const num = Number(quickAmount);
-    const cleanTitle = quickTitle.trim() || `${quickCategory} expense`;
+    const num = Number(ledgerAmount);
+    const cleanTitle = ledgerTitle.trim() || `${ledgerCategory} expense`;
     if (!Number.isFinite(num) || num <= 0) {
       setError("Enter a positive amount to add an expense.");
       return;
     }
     setError("");
-    doAddExpense(cleanTitle, num, quickCategory, todayStr, quickIsFixed ? "Fixed" : "One-time");
-    setQuickAmount("");
-    setQuickTitle("");
-    setQuickCatTouched(false);
-    setQuickAutoSuggested(false);
-    setQuickIsFixed(false);
-  };
-
-  const handleAddModalSubmit = (e) => {
-    e.preventDefault();
-    const cleanTitle = title.trim();
-    const num = Number(amount);
-    if (!cleanTitle) {
-      setError("Add a description first.");
-      return;
-    }
-    if (!Number.isFinite(num) || num <= 0) {
-      setError("Amount must be greater than zero.");
-      return;
-    }
-    setError("");
-    doAddExpense(cleanTitle, num, category, date || todayStr, frequency);
-    setTitle("");
-    setAmount("");
-    setFrequency("One-time");
-    setModalCatTouched(false);
-    setModalAutoSuggested(false);
-    setShowAddModal(false);
+    doAddExpense(cleanTitle, num, ledgerCategory, ledgerDate || todayStr, ledgerIsFixed ? "Fixed" : "One-time");
+    setLedgerAmount("");
+    setLedgerTitle("");
+    setLedgerCatTouched(false);
+    setLedgerAutoSuggested(false);
+    setLedgerDate(todayStr);
+    setLedgerIsFixed(false);
   };
 
   const deleteExpense = async (id) => {
@@ -1557,7 +1526,7 @@ export default function App() {
 
           <div className="topbar-actions">
             <PWAInstallButton label="Install" />
-            <button type="button" onClick={openAddModal}>
+            <button type="button" onClick={focusLedgerAdd}>
               <Plus size={16} />
               <span>Add Expense</span>
             </button>
@@ -1701,8 +1670,8 @@ export default function App() {
           </div>
         )}
 
-        {/* PRIORITY ZONE 1: CASHFLOW PULSE & QUICK LOG */}
-        <section id="pulse-section" className="priority-deck" aria-label="Priority cashflow pulse and quick expense entry">
+        {/* PRIORITY ZONE 1: FULL-WIDTH CASHFLOW PULSE */}
+        <section id="pulse-section" className="pulse-banner" aria-label="Priority cashflow pulse">
           <div className="card priority-pulse-card">
             <div className="pulse-top">
               <div>
@@ -1792,84 +1761,6 @@ export default function App() {
               </div>
             </div>
           </div>
-
-          <div className="card quick-add-card">
-            <div className="card-head" style={{ marginBottom: 14 }}>
-              <div>
-                <h2>Quick Log Expense</h2>
-                <span className="card-sub">Logs immediately for {todayStr}</span>
-              </div>
-            </div>
-
-            <form onSubmit={handleQuickAdd} className="quick-form">
-              <input
-                type="number"
-                step="0.01"
-                value={quickAmount}
-                onChange={(e) => setQuickAmount(e.target.value)}
-                placeholder={`Amount (${currencySymbol})`}
-                aria-label="Expense amount"
-                required
-              />
-              <input
-                value={quickTitle}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setQuickTitle(val);
-                  if (!val.trim()) {
-                    setQuickCatTouched(false);
-                    setQuickAutoSuggested(false);
-                  } else if (!quickCatTouched) {
-                    const suggested = suggestCategoryFromTitle(val);
-                    if (suggested) {
-                      setQuickCategory(suggested);
-                      setQuickAutoSuggested(true);
-                    } else {
-                      setQuickAutoSuggested(false);
-                    }
-                  }
-                }}
-                placeholder="Description (e.g. Groceries, Rent, Coffee)"
-                aria-label="Expense description"
-              />
-              <div className="quick-form-actions">
-                <select
-                  value={quickCategory}
-                  onChange={(e) => {
-                    setQuickCategory(e.target.value);
-                    setQuickCatTouched(true);
-                    setQuickAutoSuggested(false);
-                  }}
-                  title={quickAutoSuggested ? "Auto-suggested from description" : "Select category"}
-                  aria-label="Expense category"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  aria-pressed={quickIsFixed}
-                  className={`ghost-btn fixed-toggle-btn ${quickIsFixed ? "active" : ""}`}
-                  onClick={() => setQuickIsFixed((v) => !v)}
-                  title="Label this expense as a Fixed recurring cost"
-                >
-                  {quickIsFixed ? <Check size={14} /> : <Repeat size={14} />}
-                  <span>Fixed</span>
-                </button>
-                <button type="submit">
-                  <Plus size={16} />
-                  <span>Add Entry</span>
-                </button>
-              </div>
-            </form>
-
-            <p className="quick-form-note">
-              {quickIsFixed
-                ? "Marked as Fixed recurring — included in your fixed spending split."
-                : "Toggle Fixed for rent, bills, or subscriptions. Category auto-suggests as you type."}
-            </p>
-          </div>
         </section>
 
         {/* PRIORITY ZONE 2: TRANSACTION LEDGER & MONTHLY FIXED BILLS */}
@@ -1886,11 +1777,77 @@ export default function App() {
                   </span>
                 </span>
               </div>
-              <button type="button" className="ghost-btn" onClick={openAddModal}>
-                <Plus size={15} />
-                <span>New Expense</span>
-              </button>
             </div>
+
+            <form onSubmit={handleLedgerAddSubmit} className="ledger-add-form" aria-label="Add expense to ledger">
+              <input
+                ref={ledgerAmountInputRef}
+                type="number"
+                step="0.01"
+                value={ledgerAmount}
+                onChange={(e) => setLedgerAmount(e.target.value)}
+                placeholder={`Amount (${currencySymbol})`}
+                aria-label="Expense amount"
+                required
+              />
+              <input
+                value={ledgerTitle}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLedgerTitle(val);
+                  if (!val.trim()) {
+                    setLedgerCatTouched(false);
+                    setLedgerAutoSuggested(false);
+                  } else if (!ledgerCatTouched) {
+                    const suggested = suggestCategoryFromTitle(val);
+                    if (suggested) {
+                      setLedgerCategory(suggested);
+                      setLedgerAutoSuggested(true);
+                    } else {
+                      setLedgerAutoSuggested(false);
+                    }
+                  }
+                }}
+                placeholder="Description (e.g. Groceries, Rent, Coffee)"
+                aria-label="Expense description"
+              />
+              <div className="ledger-add-actions">
+                <select
+                  value={ledgerCategory}
+                  onChange={(e) => {
+                    setLedgerCategory(e.target.value);
+                    setLedgerCatTouched(true);
+                    setLedgerAutoSuggested(false);
+                  }}
+                  title={ledgerAutoSuggested ? "Auto-suggested from description" : "Select category"}
+                  aria-label="Expense category"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={ledgerDate}
+                  onChange={(e) => setLedgerDate(e.target.value)}
+                  aria-label="Expense date"
+                />
+                <button
+                  type="button"
+                  aria-pressed={ledgerIsFixed}
+                  className={`ghost-btn fixed-toggle-btn ${ledgerIsFixed ? "active" : ""}`}
+                  onClick={() => setLedgerIsFixed((v) => !v)}
+                  title="Label this expense as a Fixed recurring cost"
+                >
+                  {ledgerIsFixed ? <Check size={14} /> : <Repeat size={14} />}
+                  <span>Fixed</span>
+                </button>
+                <button type="submit">
+                  <Plus size={16} />
+                  <span>Add Expense</span>
+                </button>
+              </div>
+            </form>
 
             <div className="ledger-toolbar">
               <div className="search-box">
@@ -1974,7 +1931,7 @@ export default function App() {
                       <span>Clear Filters</span>
                     </button>
                   )}
-                  <button type="button" onClick={openAddModal}>
+                  <button type="button" onClick={focusLedgerAdd}>
                     <Plus size={15} />
                     <span>Add Expense</span>
                   </button>
@@ -2073,7 +2030,7 @@ export default function App() {
             {expenses.length === 0 ? (
               <div className="empty-state" style={{ padding: "48px 16px" }}>
                 <p>Log your first expense to chart your cashflow pace.</p>
-                <button type="button" onClick={openAddModal}>
+                <button type="button" onClick={focusLedgerAdd}>
                   <Plus size={15} />
                   <span>Log First Expense</span>
                 </button>
@@ -2316,100 +2273,6 @@ export default function App() {
                   <span>Sign Out</span>
                 </button>
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL: NEW EXPENSE */}
-        {showAddModal && (
-          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-modal-title" onClick={() => setShowAddModal(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="card-head" style={{ marginBottom: 4 }}>
-                <h2 id="add-modal-title">Log New Expense</h2>
-                <button type="button" className="icon-btn" onClick={() => setShowAddModal(false)} aria-label="Close modal">
-                  <X size={16} />
-                </button>
-              </div>
-              <p style={{ margin: 0, fontSize: 13, color: "var(--ink-dim)" }}>Add a fixed monthly charge or one-time purchase.</p>
-
-              <form onSubmit={handleAddModalSubmit} className="modal-form">
-                <div className="field">
-                  <label htmlFor="modal-title">Description</label>
-                  <input
-                    id="modal-title"
-                    value={title}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setTitle(val);
-                      if (!val.trim()) {
-                        setModalCatTouched(false);
-                        setModalAutoSuggested(false);
-                      } else if (!modalCatTouched) {
-                        const suggested = suggestCategoryFromTitle(val);
-                        if (suggested) {
-                          setCategory(suggested);
-                          setModalAutoSuggested(true);
-                        } else {
-                          setModalAutoSuggested(false);
-                        }
-                      }
-                    }}
-                    placeholder="e.g. Monthly Apartment Rent"
-                    autoFocus
-                    required
-                  />
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <div className="field">
-                    <label htmlFor="modal-amount">Amount ({currencySymbol})</label>
-                    <input id="modal-amount" type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="modal-date">Date</label>
-                    <input id="modal-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-                  </div>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <div className="field">
-                    <label htmlFor="modal-category">
-                      Category{" "}
-                      {modalAutoSuggested && (
-                        <span style={{ fontWeight: 500, color: "var(--accent)", marginLeft: 4 }}>· Auto</span>
-                      )}
-                    </label>
-                    <select
-                      id="modal-category"
-                      value={category}
-                      onChange={(e) => {
-                        setCategory(e.target.value);
-                        setModalCatTouched(true);
-                        setModalAutoSuggested(false);
-                      }}
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="modal-freq">Frequency</label>
-                    <select id="modal-freq" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-                      {FREQUENCIES.map((f) => (
-                        <option key={f}>{f}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 6 }}>
-                  <button type="button" className="ghost-btn" onClick={() => setShowAddModal(false)}>
-                    Cancel
-                  </button>
-                  <button type="submit">
-                    <Plus size={15} />
-                    <span>Save Expense</span>
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         )}
