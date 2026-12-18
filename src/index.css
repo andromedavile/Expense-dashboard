@@ -985,27 +985,6 @@ select:focus {
   border-top: 1px solid var(--stroke);
 }
 
-.bill-row.paid .bill-title {
-  text-decoration: line-through;
-  color: var(--ink-muted);
-}
-
-.bill-check {
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-  border-radius: 50%;
-  background: transparent;
-  border: 1.5px solid var(--stroke-strong);
-  color: var(--good);
-}
-
-.bill-check.done {
-  background: var(--good-tint);
-  border-color: var(--good);
-}
-
 .modal-divider {
   border: none;
   border-top: 1px solid var(--stroke);

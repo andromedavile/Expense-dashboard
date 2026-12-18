@@ -315,81 +315,6 @@ function suggestCategoryFromTitle(title) {
   return null;
 }
 
-const FIXED_STOP_WORDS = new Set([
-  "bill",
-  "bills",
-  "monthly",
-  "payment",
-  "pay",
-  "fee",
-  "fees",
-  "plan",
-  "fixed",
-  "expense",
-  "expenses",
-  "the",
-  "and",
-  "for",
-  "with",
-  "my",
-  "our",
-  "of",
-  "to",
-]);
-
-const FIXED_SYNONYM_GROUPS = [
-  ["rent", "lease", "landlord", "apartment", "condo", "mortgage"],
-  ["transportation", "transport", "transit", "presto", "ttc", "commute", "subway", "metropass", "bus", "uber", "lyft", "fuel", "gas", "esso", "shell", "petro"],
-  ["utilities", "utility", "hydro", "electric", "enbridge", "water"],
-  ["internet", "wifi", "fibre", "fiber", "rogers", "bell", "telus"],
-  ["phone", "mobile", "cellular", "fido", "koodo", "virgin", "rogers", "bell", "telus"],
-  ["insurance", "intact", "sonnet", "geico", "allstate"],
-  ["gym", "fitness", "goodlife", "equinox", "planet"],
-  ["parking", "impark", "greenp"],
-];
-
-function extractFixedKeywords(fixedTitle) {
-  const rawWords = String(fixedTitle || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-  const meaningful = rawWords.filter((w) => w.length >= 3 && !FIXED_STOP_WORDS.has(w));
-  const baseWords = meaningful.length > 0 ? meaningful : rawWords.filter((w) => w.length >= 2);
-
-  const expanded = new Set(baseWords);
-  baseWords.forEach((w) => {
-    FIXED_SYNONYM_GROUPS.forEach((group) => {
-      if (group.some((g) => g === w || (w.length >= 4 && (g.startsWith(w) || w.startsWith(g))))) {
-        group.forEach((g) => expanded.add(g));
-      }
-    });
-  });
-
-  return Array.from(expanded);
-}
-
-function titleMatchesFixedExpense(expenseTitle, fixedTitle) {
-  const keywords = extractFixedKeywords(fixedTitle);
-  if (keywords.length === 0) return false;
-  const cleaned = String(expenseTitle || "")
-    .replace(/^\[[^\]]+\]\s*/, "")
-    .toLowerCase();
-  const tokens = cleaned.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
-  return keywords.some((kw) =>
-    tokens.some((t) => t === kw || (kw.length >= 4 && (t.startsWith(kw) || (kw.length >= 5 && t.includes(kw)))))
-  );
-}
-
-function findMatchingExpenseForFixed(fixedTitle, expenseList) {
-  if (!Array.isArray(expenseList) || expenseList.length === 0) return null;
-  return expenseList.find((e) => titleMatchesFixedExpense(e?.title, fixedTitle)) || null;
-}
-
-function inferFixedExpenseCategory(fixedTitle) {
-  return suggestCategoryFromTitle(fixedTitle) || "Housing";
-}
-
 function formatShortMonth(ym) {
   const [y, m] = ym.split("-").map(Number);
   if (!y || !m) return ym;
@@ -704,7 +629,6 @@ export default function App() {
 
   // Notifications & Undo
   const [error, setError] = useState("");
-  const [statusMsg, setStatusMsg] = useState("");
   const [lastDeleted, setLastDeleted] = useState(null);
   const undoTimerRef = useRef(null);
 
@@ -922,7 +846,6 @@ export default function App() {
     setSearch("");
     setEditingId(null);
     setError("");
-    setStatusMsg("");
     setShowSettingsModal(false);
     setShowAddModal(false);
     setShowWrappedModal(false);
@@ -934,50 +857,11 @@ export default function App() {
     setShowAddModal(true);
   };
 
-  // Auto-mark unpaid monthly fixed expenses as Paid when matching ledger titles arrive
-  const autoMarkMatchingFixedPaid = useCallback(
-    async (addedTitles) => {
-      if (!Array.isArray(addedTitles) || addedTitles.length === 0) return [];
-      const matched = fixedExpenses.filter(
-        (b) => !b.paid && addedTitles.some((t) => titleMatchesFixedExpense(t, b.title))
-      );
-      if (matched.length === 0) return [];
-
-      const matchedIds = new Set(matched.map((b) => b.id));
-      setFixedExpenses((prev) => prev.map((b) => (matchedIds.has(b.id) ? { ...b, paid: true } : b)));
-
-      const persisted = matched.filter((b) => Number.isInteger(b.id) && b.id > 0);
-      if (authToken && user?.id !== "guest" && persisted.length > 0) {
-        await Promise.allSettled(
-          persisted.map((b) =>
-            fetch(`${API_URL}/bills/${b.id}`, {
-              method: "PATCH",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${authToken}`,
-              },
-              body: JSON.stringify({ paid: true }),
-            })
-          )
-        );
-      }
-      return matched;
-    },
-    [fixedExpenses, authToken, user]
-  );
-
   // CRUD: Expenses
-  const doAddExpense = async (cleanTitle, num, cat, d, freq, { skipAutoFixed = false } = {}) => {
+  const doAddExpense = async (cleanTitle, num, cat, d, freq) => {
     const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
     const newExp = { id: tempId, title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
     setExpenses((prev) => [newExp, ...prev]);
-
-    if (!skipAutoFixed && d?.startsWith(monthFilter === "All" ? currentMonthStr : monthFilter)) {
-      const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
-      if (matchedFixed.length > 0) {
-        setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
-      }
-    }
 
     if (!authToken || user?.id === "guest") return;
     try {
@@ -1106,13 +990,6 @@ export default function App() {
     );
     setEditingId(null);
 
-    if (editDate?.startsWith(monthFilter === "All" ? currentMonthStr : monthFilter)) {
-      const matchedFixed = await autoMarkMatchingFixedPaid([cleanTitle]);
-      if (matchedFixed.length > 0) {
-        setStatusMsg(`Marked fixed expense ${matchedFixed.map((b) => b.title).join(", ")} as Paid.`);
-      }
-    }
-
     if (!authToken || user?.id === "guest" || !Number.isInteger(id) || id <= 0) return;
     try {
       const res = await fetch(`${API_URL}/expenses/${id}`, {
@@ -1144,19 +1021,11 @@ export default function App() {
     const num = Number(fixedAmount);
     if (!clean || !Number.isFinite(num) || num <= 0) return;
 
-    const targetYm = monthFilter === "All" ? currentMonthStr : monthFilter;
-    const scopedExpenses = expenses.filter((row) => row.date?.startsWith(targetYm));
-    const existingMatch = findMatchingExpenseForFixed(clean, scopedExpenses);
-    const initiallyPaid = Boolean(existingMatch);
     const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
-    const nextItem = { id: tempId, title: clean, amount: num, dueDate: todayStr, paid: initiallyPaid };
+    const nextItem = { id: tempId, title: clean, amount: num, dueDate: todayStr, paid: false };
     setFixedExpenses((prev) => [...prev, nextItem]);
     setFixedTitle("");
     setFixedAmount("");
-
-    if (initiallyPaid) {
-      setStatusMsg(`Added "${clean}" as Paid (matched "${existingMatch.title}").`);
-    }
 
     if (!authToken || user?.id === "guest") return;
     try {
@@ -1166,7 +1035,7 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ title: clean, amount: num, due_date: todayStr, paid: initiallyPaid }),
+        body: JSON.stringify({ title: clean, amount: num, due_date: todayStr, paid: false }),
       });
       if (res.status === 401) {
         handleUnauthorized();
@@ -1178,25 +1047,6 @@ export default function App() {
           setFixedExpenses((prev) => prev.map((b) => (b.id === tempId ? { ...b, id: data.id } : b)));
         }
       }
-    } catch {
-      // cached
-    }
-  };
-
-  const toggleFixedPaid = async (item) => {
-    const nextPaid = !item.paid;
-    setFixedExpenses((prev) => prev.map((b) => (b.id === item.id ? { ...b, paid: nextPaid } : b)));
-    if (!authToken || user?.id === "guest" || !Number.isInteger(item.id) || item.id <= 0) return;
-    try {
-      const res = await fetch(`${API_URL}/bills/${item.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ paid: nextPaid }),
-      });
-      if (res.status === 401) handleUnauthorized();
     } catch {
       // cached
     }
@@ -1214,13 +1064,6 @@ export default function App() {
     } catch {
       // cached
     }
-  };
-
-  const recordFixedAsExpense = async (item) => {
-    const inferredCat = inferFixedExpenseCategory(item.title);
-    await doAddExpense(item.title, Number(item.amount), inferredCat, todayStr, "Monthly", { skipAutoFixed: true });
-    if (!item.paid) await toggleFixedPaid(item);
-    setStatusMsg(`Logged "${item.title}" (${currencySymbol}${Number(item.amount).toFixed(2)}) into ${inferredCat}.`);
   };
 
   const backupJSON = () => {
@@ -1487,17 +1330,9 @@ export default function App() {
   }, [activeWrappedMonth, expenses, monthlyIncome, currentMonthStr, currentDayNum, currencySymbol]);
 
   const catColors = darkMode ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
-  const fixedUnpaidCount = fixedExpenses.filter((b) => !b.paid).length;
-  const fixedRemainingAmt = fixedExpenses
-    .filter((b) => !b.paid)
-    .reduce((s, b) => s + Number(b.amount || 0), 0);
+  const fixedTotalMonthly = fixedExpenses.reduce((s, b) => s + Number(b.amount || 0), 0);
   const sortedFixedExpenses = useMemo(
-    () =>
-      [...fixedExpenses].sort(
-        (a, b) =>
-          Number(Boolean(a.paid)) - Number(Boolean(b.paid)) ||
-          (a.title || "").localeCompare(b.title || "")
-      ),
+    () => [...fixedExpenses].sort((a, b) => (a.title || "").localeCompare(b.title || "")),
     [fixedExpenses]
   );
 
@@ -1850,18 +1685,6 @@ export default function App() {
           </div>
         )}
 
-        {statusMsg && (
-          <div className="alert-banner" style={{ borderColor: "var(--good)", background: "var(--good-tint)", color: "var(--good)" }}>
-            <div className="alert-left">
-              <Check size={16} />
-              <span>{statusMsg}</span>
-            </div>
-            <button type="button" className="icon-btn" onClick={() => setStatusMsg("")} aria-label="Dismiss notification" style={{ width: 28, height: 28 }}>
-              <X size={14} />
-            </button>
-          </div>
-        )}
-
         {balance < 0 && monthlyIncome > 0 && expenses.length > 0 && (
           <div className="alert-banner danger">
             <div className="alert-left">
@@ -1947,13 +1770,13 @@ export default function App() {
                 onClick={() => scrollToSection("fixed-expenses-section")}
                 title="Jump to Monthly Fixed Expenses"
               >
-                <span className="pulse-metric-label">Fixed Remaining</span>
-                <strong className={`num ${fixedUnpaidCount > 0 ? "warn" : "good"}`}>
+                <span className="pulse-metric-label">Fixed Monthly</span>
+                <strong className="num">
                   {currencySymbol}
-                  {fixedRemainingAmt.toFixed(2)}
+                  {fixedTotalMonthly.toFixed(2)}
                 </strong>
                 <span className="pulse-metric-sub">
-                  {fixedUnpaidCount > 0 ? `${fixedUnpaidCount} unpaid due` : "All bills paid"}
+                  {fixedExpenses.length} {fixedExpenses.length === 1 ? "item" : "items"}
                 </span>
               </button>
 
@@ -2043,7 +1866,7 @@ export default function App() {
 
             <p className="quick-form-note">
               {quickIsFixed
-                ? "Marked as Fixed recurring — counts toward fixed bills and auto-matches monthly items."
+                ? "Marked as Fixed recurring — included in your fixed spending split."
                 : "Toggle Fixed for rent, bills, or subscriptions. Category auto-suggests as you type."}
             </p>
           </div>
@@ -2167,12 +1990,12 @@ export default function App() {
               <div>
                 <h2>Monthly Fixed Expenses</h2>
                 <span className="card-sub">
-                  {fixedUnpaidCount} unpaid ·{" "}
+                  {fixedExpenses.length} {fixedExpenses.length === 1 ? "item" : "items"} ·{" "}
                   <span className="num">
                     {currencySymbol}
-                    {fixedRemainingAmt.toFixed(2)}
+                    {fixedTotalMonthly.toFixed(2)}
                   </span>{" "}
-                  remaining
+                  / mo
                 </span>
               </div>
             </div>
@@ -2202,65 +2025,26 @@ export default function App() {
 
             {sortedFixedExpenses.length === 0 ? (
               <div className="empty-state" style={{ padding: "28px 16px" }}>
-                <p>Add recurring fixed costs like Rent, Internet, or Phone. Matching ledger entries auto-mark them Paid.</p>
+                <p>Add recurring monthly fixed costs like Rent, Internet, or Phone to keep them tracked here.</p>
               </div>
             ) : (
               <div>
-                {sortedFixedExpenses.map((item) => {
-                  const matchedExp = findMatchingExpenseForFixed(item.title, activeMonthExpenses);
-                  return (
-                    <div key={item.id} className={`bill-row ${item.paid ? "paid" : ""}`}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                        <button
-                          type="button"
-                          className={`bill-check ${item.paid ? "done" : ""}`}
-                          onClick={() => toggleFixedPaid(item)}
-                          aria-label={item.paid ? `Mark ${item.title} unpaid` : `Mark ${item.title} paid`}
-                        >
-                          {item.paid && <Check size={14} />}
-                        </button>
-                        <div style={{ minWidth: 0 }}>
-                          <strong className="bill-title" style={{ display: "block", fontSize: 14 }}>
-                            {item.title}
-                          </strong>
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: item.paid ? "var(--good)" : "var(--ink-dim)",
-                            }}
-                          >
-                            {item.paid
-                              ? matchedExp
-                                ? `Paid · Matched "${matchedExp.title}"`
-                                : "Paid"
-                              : matchedExp
-                                ? `Match found: "${matchedExp.title}"`
-                                : "Unpaid"}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="row-actions">
-                        <strong className="row-amount">
-                          {currencySymbol}
-                          {Number(item.amount).toFixed(2)}
-                        </strong>
-                        {!item.paid && (
-                          <button
-                            type="button"
-                            className="ghost-btn"
-                            style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
-                            onClick={() => (matchedExp ? toggleFixedPaid(item) : recordFixedAsExpense(item))}
-                          >
-                            {matchedExp ? "Mark Paid" : "Log Paid"}
-                          </button>
-                        )}
-                        <button type="button" className="row-icon-btn del" onClick={() => deleteFixedExpense(item.id)} aria-label={`Delete ${item.title}`}>
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                {sortedFixedExpenses.map((item) => (
+                  <div key={item.id} className="bill-row">
+                    <strong className="bill-title" style={{ fontSize: 14, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {item.title}
+                    </strong>
+                    <div className="row-actions">
+                      <strong className="row-amount">
+                        {currencySymbol}
+                        {Number(item.amount).toFixed(2)}
+                      </strong>
+                      <button type="button" className="row-icon-btn del" onClick={() => deleteFixedExpense(item.id)} aria-label={`Delete ${item.title}`}>
+                        <Trash2 size={14} />
+                      </button>
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </div>
