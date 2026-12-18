@@ -581,6 +581,15 @@ export default function App() {
     const c = readCache(readStoredUser()?.id);
     return typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0;
   });
+  const [extraIncome, setExtraIncome] = useState(() => {
+    const c = readCache(readStoredUser()?.id);
+    return typeof c.extraIncome === "number" ? c.extraIncome : 0;
+  });
+  const [showExtraIncome, setShowExtraIncome] = useState(() => {
+    const c = readCache(readStoredUser()?.id);
+    return typeof c.extraIncome === "number" && c.extraIncome > 0;
+  });
+  const extraIncomeInputRef = useRef(null);
   const [savingsGoal, setSavingsGoal] = useState(() => {
     const c = readCache(readStoredUser()?.id);
     return typeof c.savingsGoal === "number" ? c.savingsGoal : 0;
@@ -627,9 +636,12 @@ export default function App() {
 
   const hydrateCacheForUser = (userId) => {
     const c = readCache(userId);
+    const nextExtra = typeof c.extraIncome === "number" ? c.extraIncome : 0;
     setExpenses(Array.isArray(c.expenses) ? c.expenses : []);
     setFixedExpenses(Array.isArray(c.bills) ? c.bills : []);
     setMonthlyIncome(typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0);
+    setExtraIncome(nextExtra);
+    setShowExtraIncome(nextExtra > 0);
     setSavingsGoal(typeof c.savingsGoal === "number" ? c.savingsGoal : 0);
   };
 
@@ -664,17 +676,21 @@ export default function App() {
           paid: Boolean(b.paid),
         }));
         const nextIncome = Number(data.settings?.monthly_income || 0);
+        const nextExtra = Math.max(0, Number(data.settings?.opening_balance || 0));
         const nextGoal = Number(data.settings?.savings_goal || 0);
 
         setExpenses(nextExpenses);
         setFixedExpenses(nextFixed);
         setMonthlyIncome(nextIncome);
+        setExtraIncome(nextExtra);
+        setShowExtraIncome(nextExtra > 0);
         setSavingsGoal(nextGoal);
 
         writeCache(user.id, {
           expenses: nextExpenses,
           bills: nextFixed,
           monthlyIncome: nextIncome,
+          extraIncome: nextExtra,
           savingsGoal: nextGoal,
         });
       } catch {
@@ -692,8 +708,8 @@ export default function App() {
   // Persist local cache whenever financial state updates
   useEffect(() => {
     if (!user) return;
-    writeCache(user.id, { expenses, bills: fixedExpenses, monthlyIncome, savingsGoal });
-  }, [user, expenses, fixedExpenses, monthlyIncome, savingsGoal]);
+    writeCache(user.id, { expenses, bills: fixedExpenses, monthlyIncome, extraIncome, savingsGoal });
+  }, [user, expenses, fixedExpenses, monthlyIncome, extraIncome, savingsGoal]);
 
   // Cleanup pending timers on unmount
   const settingsSyncTimer = useRef(null);
@@ -750,7 +766,7 @@ export default function App() {
   }, []);
 
   const syncSettingsRemote = useCallback(
-    (incomeVal, goalVal) => {
+    (incomeVal, goalVal, extraVal = 0) => {
       if (!authToken || !user || user.id === "guest") return;
       clearTimeout(settingsSyncTimer.current);
       settingsSyncTimer.current = setTimeout(async () => {
@@ -761,7 +777,7 @@ export default function App() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify({ monthly_income: incomeVal, savings_goal: goalVal, opening_balance: 0 }),
+            body: JSON.stringify({ monthly_income: incomeVal, savings_goal: goalVal, opening_balance: extraVal }),
           });
           if (res.status === 401) handleUnauthorized();
         } catch {
@@ -827,6 +843,8 @@ export default function App() {
     setExpenses([]);
     setFixedExpenses([]);
     setMonthlyIncome(0);
+    setExtraIncome(0);
+    setShowExtraIncome(false);
     setSavingsGoal(0);
     setLastDeleted(null);
     setMonthFilter(currentMonthStr);
@@ -1040,6 +1058,7 @@ export default function App() {
       exportedAt: new Date().toISOString(),
       currency,
       monthlyIncome,
+      extraIncome,
       savingsGoal,
       fixedExpenses,
       expenses,
@@ -1077,10 +1096,11 @@ export default function App() {
     return expenses.filter((e) => e.date?.startsWith(activeMonth));
   }, [expenses, activeMonth]);
 
+  const totalIncome = monthlyIncome + extraIncome;
   const total = useMemo(() => activeMonthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0), [activeMonthExpenses]);
   const allTimeTotal = useMemo(() => expenses.reduce((s, e) => s + Number(e.amount || 0), 0), [expenses]);
   const monthTotal = useMemo(() => monthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0), [monthExpenses]);
-  const balance = monthlyIncome - total;
+  const balance = totalIncome - total;
   const savings = Math.max(balance, 0);
   const dailyAvg = daysPassed > 0 ? total / daysPassed : total;
   const projected = Math.round(dailyAvg * daysInMonth);
@@ -1113,7 +1133,7 @@ export default function App() {
     let running = 0;
     const list = [];
     const capDay = targetMonth === currentMonthStr ? daysPassed : daysInMonth;
-    const dailyPace = monthlyIncome > 0 ? monthlyIncome / daysInMonth : 0;
+    const dailyPace = totalIncome > 0 ? totalIncome / daysInMonth : 0;
     for (let d = 1; d <= capDay; d++) {
       running += perDay[d] || 0;
       list.push({
@@ -1123,7 +1143,7 @@ export default function App() {
       });
     }
     return list;
-  }, [expenses, activeMonth, daysInMonth, daysPassed, currentMonthStr, monthlyIncome]);
+  }, [expenses, activeMonth, daysInMonth, daysPassed, currentMonthStr, totalIncome]);
 
   // 6-Month Cashflow
   const sixMonthSeries = useMemo(() => {
@@ -1138,11 +1158,11 @@ export default function App() {
       rows.push({
         label: d.toLocaleDateString("en-US", { month: "short" }),
         Spent: Number(spent.toFixed(2)),
-        Income: monthlyIncome,
+        Income: totalIncome,
       });
     }
     return rows;
-  }, [expenses, currentMonthStr, monthlyIncome]);
+  }, [expenses, currentMonthStr, totalIncome]);
 
   const isFixedExpense = (e) => e.frequency && e.frequency !== "One-time";
 
@@ -1181,10 +1201,10 @@ export default function App() {
   }, [filtered]);
 
   const safePerDay = useMemo(() => {
-    if (monthlyIncome <= 0) return 0;
+    if (totalIncome <= 0) return 0;
     const divisor = Math.max(1, daysLeft || daysInMonth);
     return Math.max(0, balance / divisor);
-  }, [monthlyIncome, balance, daysLeft, daysInMonth]);
+  }, [totalIncome, balance, daysLeft, daysInMonth]);
 
   const spotlightCatName = categoryFilter !== "All" ? categoryFilter : byCategory[0]?.name || null;
   const spotlightStats = useMemo(() => {
@@ -1200,11 +1220,11 @@ export default function App() {
   }, [spotlightCatName, monthExpenses]);
 
   // Animated KPIs
-  const animatedIncome = useCountUp(monthlyIncome);
+  const animatedIncome = useCountUp(totalIncome);
   const animatedTotal = useCountUp(total);
   const animatedBalance = useCountUp(balance);
   const animatedSavings = useCountUp(savings);
-  const rawSpentPct = monthlyIncome > 0 ? Math.round((total / monthlyIncome) * 100) : 0;
+  const rawSpentPct = totalIncome > 0 ? Math.round((total / totalIncome) * 100) : 0;
 
   // Month-End Wrapped Calculations
   const activeWrappedMonth = wrappedMonth || activeMonth;
@@ -1222,8 +1242,8 @@ export default function App() {
     const prevTotal = prevRows.reduce((s, e) => s + Number(e.amount || 0), 0);
     const deltaPct = prevTotal > 0 ? Math.round(((currTotal - prevTotal) / prevTotal) * 100) : null;
 
-    const netSaved = monthlyIncome - currTotal;
-    const savingsRate = monthlyIncome > 0 ? Math.round((netSaved / monthlyIncome) * 100) : null;
+    const netSaved = totalIncome - currTotal;
+    const savingsRate = totalIncome > 0 ? Math.round((netSaved / totalIncome) * 100) : null;
 
     const catMap = {};
     const prevCatMap = {};
@@ -1272,9 +1292,9 @@ export default function App() {
     let verdict = `You logged ${currRows.length} entries in ${formatShortMonth(target)}.`;
     if (currRows.length === 0) {
       verdict = `No expenses logged yet for ${formatShortMonth(target)}. Quick-add an entry to generate insights.`;
-    } else if (monthlyIncome > 0 && netSaved >= 0) {
+    } else if (totalIncome > 0 && netSaved >= 0) {
       verdict = `Strong discipline — you kept ${currencySymbol}${netSaved.toFixed(0)} (${savingsRate}%) unspent across ${currRows.length} entries.`;
-    } else if (monthlyIncome > 0 && netSaved < 0) {
+    } else if (totalIncome > 0 && netSaved < 0) {
       verdict = `Spending exceeded monthly income by ${currencySymbol}${Math.abs(netSaved).toFixed(0)}. Review your ledger for next month.`;
     } else if (topCat) {
       verdict = `${topCat.name} led your ${formatShortMonth(target)} spending at ${topCat.pct}% across ${currRows.length} entries.`;
@@ -1296,7 +1316,7 @@ export default function App() {
       activeCatCount,
       verdict,
     };
-  }, [activeWrappedMonth, expenses, monthlyIncome, currentMonthStr, currentDayNum, currencySymbol]);
+  }, [activeWrappedMonth, expenses, totalIncome, currentMonthStr, currentDayNum, currencySymbol]);
 
   const catColors = darkMode ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
   const fixedTotalMonthly = fixedExpenses.reduce((s, b) => s + Number(b.amount || 0), 0);
@@ -1603,20 +1623,68 @@ export default function App() {
               ))}
             </select>
 
-            <label className="inline-field">
-              <span>Income {currencySymbol}</span>
-              <input
-                type="number"
-                min="0"
-                value={monthlyIncome || ""}
-                placeholder="0"
-                onChange={(e) => {
-                  const next = Math.max(0, Number(e.target.value) || 0);
-                  setMonthlyIncome(next);
-                  syncSettingsRemote(next, savingsGoal);
-                }}
-              />
-            </label>
+            <div className="income-group">
+              <label className="inline-field">
+                <span>Income {currencySymbol}</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={monthlyIncome || ""}
+                  placeholder="0"
+                  onChange={(e) => {
+                    const next = Math.max(0, Number(e.target.value) || 0);
+                    setMonthlyIncome(next);
+                    syncSettingsRemote(next, savingsGoal, extraIncome);
+                  }}
+                />
+              </label>
+
+              {showExtraIncome || extraIncome > 0 ? (
+                <div className="extra-income-field">
+                  <span className="extra-plus" aria-hidden="true">+</span>
+                  <input
+                    ref={extraIncomeInputRef}
+                    type="number"
+                    min="0"
+                    value={extraIncome || ""}
+                    placeholder="Extra"
+                    aria-label="Extra income from other sources"
+                    title="Extra money from other sources"
+                    onChange={(e) => {
+                      const next = Math.max(0, Number(e.target.value) || 0);
+                      setExtraIncome(next);
+                      syncSettingsRemote(monthlyIncome, savingsGoal, next);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="extra-clear-btn"
+                    aria-label="Clear extra income"
+                    title="Remove extra income"
+                    onClick={() => {
+                      setExtraIncome(0);
+                      setShowExtraIncome(false);
+                      syncSettingsRemote(monthlyIncome, savingsGoal, 0);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="ghost-btn extra-add-btn"
+                  aria-label="Add extra income"
+                  title="Add extra money from somewhere else"
+                  onClick={() => {
+                    setShowExtraIncome(true);
+                    setTimeout(() => extraIncomeInputRef.current?.focus(), 0);
+                  }}
+                >
+                  <Plus size={14} />
+                </button>
+              )}
+            </div>
 
             <label className="inline-field">
               <span>Goal {currencySymbol}</span>
@@ -1628,7 +1696,7 @@ export default function App() {
                 onChange={(e) => {
                   const next = Math.max(0, Number(e.target.value) || 0);
                   setSavingsGoal(next);
-                  syncSettingsRemote(monthlyIncome, next);
+                  syncSettingsRemote(monthlyIncome, next, extraIncome);
                 }}
               />
             </label>
@@ -1654,14 +1722,14 @@ export default function App() {
           </div>
         )}
 
-        {balance < 0 && monthlyIncome > 0 && expenses.length > 0 && (
+        {balance < 0 && totalIncome > 0 && expenses.length > 0 && (
           <div className="alert-banner danger">
             <div className="alert-left">
               <AlertTriangle size={16} />
               <span>
                 Spending exceeds income by {currencySymbol}
                 {Math.abs(balance).toFixed(2)}.
-                {projected > monthlyIncome ? ` Pace projects ${currencySymbol}${projected.toLocaleString()} by month end.` : ""}
+                {projected > totalIncome ? ` Pace projects ${currencySymbol}${projected.toLocaleString()} by month end.` : ""}
               </span>
             </div>
             <button type="button" className="ghost-btn" onClick={() => scrollToSection("ledger-section")}>
@@ -1686,18 +1754,18 @@ export default function App() {
                 <strong className={`num ${balance < 0 ? "danger" : "good"}`}>
                   {balance < 0
                     ? "Over monthly income"
-                    : monthlyIncome > 0
+                    : totalIncome > 0
                       ? `${currencySymbol}${safePerDay.toFixed(2)} / day safe`
                       : "Available funds"}
                 </strong>
                 <span className="card-sub">
                   {daysLeft} days left ·{" "}
-                  {monthlyIncome > 0 ? `${rawSpentPct}% of income spent` : `${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
+                  {totalIncome > 0 ? `${rawSpentPct}% of income spent` : `${currencySymbol}${dailyAvg.toFixed(2)} / day avg`}
                 </span>
               </div>
             </div>
 
-            {monthlyIncome > 0 && (
+            {totalIncome > 0 && (
               <div className="pulse-meter-wrap">
                 <div className="stat-meter" aria-hidden="true">
                   <div
@@ -1710,13 +1778,17 @@ export default function App() {
 
             <div className="pulse-metrics">
               <div className="pulse-metric">
-                <span className="pulse-metric-label">Monthly Income</span>
+                <span className="pulse-metric-label">{extraIncome > 0 ? "Total Income" : "Monthly Income"}</span>
                 <strong className="num">
                   {currencySymbol}
                   {animatedIncome.toFixed(2)}
                 </strong>
                 <span className="pulse-metric-sub">
-                  {monthlyIncome > 0 ? `${currencySymbol}${(monthlyIncome / daysInMonth).toFixed(2)} / day` : "Set income above"}
+                  {extraIncome > 0
+                    ? `${currencySymbol}${monthlyIncome.toFixed(0)} + ${currencySymbol}${extraIncome.toFixed(0)} extra`
+                    : totalIncome > 0
+                      ? `${currencySymbol}${(totalIncome / daysInMonth).toFixed(2)} / day`
+                      : "Set income above"}
                 </span>
               </div>
 
@@ -2048,7 +2120,7 @@ export default function App() {
                   <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={18} />
                   <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(v) => `${currencySymbol}${v}`} />
                   <Tooltip content={<ChartTooltip currencySymbol={currencySymbol} />} />
-                  {monthlyIncome > 0 && (
+                  {totalIncome > 0 && (
                     <Area
                       type="monotone"
                       dataKey={chartView === "daily" ? "Pace" : "Income"}

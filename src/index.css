@@ -428,6 +428,62 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.income-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.extra-add-btn {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  color: var(--ink-dim);
+}
+
+.extra-add-btn:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.extra-income-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.extra-plus {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--accent);
+}
+
+.extra-income-field input {
+  width: 96px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.extra-clear-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+  border-radius: 6px;
+}
+
+.extra-clear-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-subtle);
+  border-color: var(--stroke);
+  transform: none;
+  opacity: 1;
+}
+
 /* --- CARD SURFACE (SINGLE ELEVATION + SPECULAR TOP RIM) --- */
 .card {
   background: var(--surface);
