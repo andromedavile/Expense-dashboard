@@ -703,6 +703,10 @@ export default function App() {
   const [ledgerIsRange, setLedgerIsRange] = useState(false);
   const [ledgerEndDate, setLedgerEndDate] = useState("");
   const [ledgerIsFixed, setLedgerIsFixed] = useState(false);
+  const [ledgerFormError, setLedgerFormError] = useState("");
+  const [ledgerAddNotice, setLedgerAddNotice] = useState("");
+  const ledgerNoticeTimerRef = useRef(null);
+  const tempIdRef = useRef(-1);
 
   // Inline Edit
   const [editingId, setEditingId] = useState(null);
@@ -833,6 +837,7 @@ export default function App() {
     return () => {
       clearTimeout(settingsSyncTimer.current);
       clearTimeout(undoTimerRef.current);
+      clearTimeout(ledgerNoticeTimerRef.current);
     };
   }, []);
 
@@ -974,6 +979,7 @@ export default function App() {
 
   const focusLedgerAdd = () => {
     setError("");
+    setLedgerFormError("");
     document.getElementById("ledger-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
     setTimeout(() => {
       ledgerAmountInputRef.current?.focus();
@@ -982,11 +988,11 @@ export default function App() {
 
   // CRUD: Expenses
   const doAddExpense = async (cleanTitle, num, cat, d, freq) => {
-    const tempId = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
+    const tempId = tempIdRef.current--;
     const newExp = { id: tempId, title: cleanTitle, amount: num, category: cat, date: d, frequency: freq || "One-time" };
     setExpenses((prev) => [newExp, ...prev]);
 
-    if (!authToken || user?.id === "guest") return;
+    if (!authToken || user?.id === "guest") return true;
     try {
       const res = await fetch(`${API_URL}/expenses`, {
         method: "POST",
@@ -1004,32 +1010,72 @@ export default function App() {
       });
       if (res.status === 401) {
         handleUnauthorized();
-        return;
+        return false;
       }
       if (res.ok) {
         const data = await res.json();
         if (data.id) {
           setExpenses((prev) => prev.map((e) => (e.id === tempId ? { ...e, id: data.id } : e)));
         }
-      } else {
-        setError("Saved locally; cloud sync will retry later.");
+        return true;
       }
+      let serverMsg = "";
+      try {
+        const errData = await res.json();
+        if (errData?.error) serverMsg = ` (${errData.error})`;
+      } catch {
+        // ignore non-JSON error bodies
+      }
+      setLedgerFormError(`Saved locally; cloud sync failed${serverMsg}.`);
+      return false;
     } catch {
-      setError("Saved locally; cloud sync will retry later.");
+      setLedgerFormError("Saved locally; cloud sync will retry when online.");
+      return false;
     }
   };
 
   const handleLedgerAddSubmit = (e) => {
     e.preventDefault();
-    const num = Number(ledgerAmount);
+    const cleanedAmt = String(ledgerAmount ?? "").trim().replace(/,/g, "");
+    const num = Number(cleanedAmt);
     const cleanTitle = ledgerTitle.trim() || `${ledgerCategory} expense`;
-    if (!Number.isFinite(num) || num <= 0) {
-      setError("Enter a positive amount to add an expense.");
+    if (!cleanedAmt || !Number.isFinite(num) || num <= 0) {
+      setLedgerFormError("Enter a positive amount to add an expense.");
+      ledgerAmountInputRef.current?.focus();
       return;
     }
-    setError("");
+    const nextFreq = ledgerIsFixed ? "Fixed" : "One-time";
     const encodedDate = encodeExpenseDate(ledgerDate || todayStr, ledgerIsRange ? ledgerEndDate : "");
-    doAddExpense(cleanTitle, num, ledgerCategory, encodedDate, ledgerIsFixed ? "Fixed" : "One-time");
+    const startYm = parseExpenseDate(encodedDate).start.slice(0, 7);
+
+    setError("");
+    setLedgerFormError("");
+
+    // Keep the newly added expense visible instead of letting active filters hide it
+    if (monthFilter !== "All" && startYm && !expenseMatchesMonth(encodedDate, monthFilter)) {
+      setMonthFilter(startYm);
+    }
+    if (categoryFilter !== "All" && categoryFilter !== ledgerCategory) {
+      setCategoryFilter("All");
+    }
+    if (typeFilter === "Fixed" && nextFreq === "One-time") {
+      setTypeFilter("All");
+    } else if (typeFilter === "Flexible" && nextFreq !== "One-time") {
+      setTypeFilter("All");
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      if (!cleanTitle.toLowerCase().includes(q) && !ledgerCategory.toLowerCase().includes(q)) {
+        setSearch("");
+      }
+    }
+
+    doAddExpense(cleanTitle, num, ledgerCategory, encodedDate, nextFreq);
+
+    setLedgerAddNotice(`Added ${cleanTitle} (${currencySymbol}${num.toFixed(2)})`);
+    clearTimeout(ledgerNoticeTimerRef.current);
+    ledgerNoticeTimerRef.current = setTimeout(() => setLedgerAddNotice(""), 3200);
+
     setLedgerAmount("");
     setLedgerTitle("");
     setLedgerCatTouched(false);
@@ -1303,14 +1349,24 @@ export default function App() {
       list = [...list].sort((a, b) => {
         const ap = parseExpenseDate(a.date);
         const bp = parseExpenseDate(b.date);
-        return (bp.end || bp.start).localeCompare(ap.end || ap.start) || b.id - a.id;
+        const dateCmp = (bp.end || bp.start).localeCompare(ap.end || ap.start);
+        if (dateCmp !== 0) return dateCmp;
+        const aPending = a.id < 0;
+        const bPending = b.id < 0;
+        if (aPending !== bPending) return bPending ? 1 : -1;
+        return aPending ? a.id - b.id : b.id - a.id;
       });
     }
     if (sortBy === "oldest") {
       list = [...list].sort((a, b) => {
         const ap = parseExpenseDate(a.date);
         const bp = parseExpenseDate(b.date);
-        return ap.start.localeCompare(bp.start) || a.id - b.id;
+        const dateCmp = ap.start.localeCompare(bp.start);
+        if (dateCmp !== 0) return dateCmp;
+        const aPending = a.id < 0;
+        const bPending = b.id < 0;
+        if (aPending !== bPending) return aPending ? 1 : -1;
+        return aPending ? b.id - a.id : a.id - b.id;
       });
     }
     if (sortBy === "highest") list = [...list].sort((a, b) => b.amount - a.amount);
@@ -1510,7 +1566,6 @@ export default function App() {
                   <span className="date-range-sep" aria-hidden="true">–</span>
                   <input
                     type="date"
-                    min={editDate || undefined}
                     value={editEndDate}
                     onChange={(ev) => setEditEndDate(ev.target.value)}
                     aria-label="Edit end date"
@@ -2029,16 +2084,19 @@ export default function App() {
               </div>
             </div>
 
-            <form onSubmit={handleLedgerAddSubmit} className="ledger-add-form" aria-label="Add expense to ledger">
+            <form onSubmit={handleLedgerAddSubmit} noValidate className="ledger-add-form" aria-label="Add expense to ledger">
               <input
                 ref={ledgerAmountInputRef}
                 type="number"
-                step="0.01"
+                step="any"
+                inputMode="decimal"
                 value={ledgerAmount}
-                onChange={(e) => setLedgerAmount(e.target.value)}
+                onChange={(e) => {
+                  setLedgerAmount(e.target.value);
+                  if (ledgerFormError) setLedgerFormError("");
+                }}
                 placeholder={`Amount (${currencySymbol})`}
                 aria-label="Expense amount"
-                required
               />
               <input
                 value={ledgerTitle}
@@ -2080,7 +2138,6 @@ export default function App() {
                       <span className="date-range-sep" aria-hidden="true">–</span>
                       <input
                         type="date"
-                        min={ledgerDate || undefined}
                         value={ledgerEndDate}
                         onChange={(e) => setLedgerEndDate(e.target.value)}
                         aria-label="End date"
@@ -2140,6 +2197,17 @@ export default function App() {
                   <span>Add Expense</span>
                 </button>
               </div>
+              {ledgerFormError && (
+                <div className="form-error ledger-inline-msg" role="alert">
+                  {ledgerFormError}
+                </div>
+              )}
+              {!ledgerFormError && ledgerAddNotice && (
+                <div className="ledger-inline-ok" role="status">
+                  <Check size={14} />
+                  <span>{ledgerAddNotice}</span>
+                </div>
+              )}
             </form>
 
             <div className="ledger-toolbar">
