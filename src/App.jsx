@@ -666,15 +666,19 @@ export default function App() {
     const c = readCache(readStoredUser()?.id);
     return typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0;
   });
-  const [extraIncome, setExtraIncome] = useState(() => {
+  const [extraIncomes, setExtraIncomes] = useState(() => {
     const c = readCache(readStoredUser()?.id);
-    return typeof c.extraIncome === "number" ? c.extraIncome : 0;
+    if (Array.isArray(c.extraIncomes)) {
+      return c.extraIncomes.map((v) => Math.max(0, Number(v) || 0));
+    }
+    return [typeof c.extraIncome === "number" && c.extraIncome > 0 ? c.extraIncome : 0];
   });
-  const [showExtraIncome, setShowExtraIncome] = useState(() => {
-    const c = readCache(readStoredUser()?.id);
-    return typeof c.extraIncome === "number" && c.extraIncome > 0;
-  });
-  const extraIncomeInputRef = useRef(null);
+  const extraIncome = useMemo(
+    () => extraIncomes.reduce((s, v) => s + (Number(v) || 0), 0),
+    [extraIncomes]
+  );
+  const extraInputRefs = useRef([]);
+  const pendingFocusExtraIdx = useRef(null);
   const [savingsGoal, setSavingsGoal] = useState(() => {
     const c = readCache(readStoredUser()?.id);
     return typeof c.savingsGoal === "number" ? c.savingsGoal : 0;
@@ -725,12 +729,13 @@ export default function App() {
 
   const hydrateCacheForUser = (userId) => {
     const c = readCache(userId);
-    const nextExtra = typeof c.extraIncome === "number" ? c.extraIncome : 0;
+    const nextExtras = Array.isArray(c.extraIncomes)
+      ? c.extraIncomes.map((v) => Math.max(0, Number(v) || 0))
+      : [typeof c.extraIncome === "number" && c.extraIncome > 0 ? c.extraIncome : 0];
     setExpenses(Array.isArray(c.expenses) ? c.expenses : []);
     setFixedExpenses(Array.isArray(c.bills) ? c.bills : []);
     setMonthlyIncome(typeof c.monthlyIncome === "number" ? c.monthlyIncome : 0);
-    setExtraIncome(nextExtra);
-    setShowExtraIncome(nextExtra > 0);
+    setExtraIncomes(nextExtras);
     setSavingsGoal(typeof c.savingsGoal === "number" ? c.savingsGoal : 0);
   };
 
@@ -768,11 +773,24 @@ export default function App() {
         const nextExtra = Math.max(0, Number(data.settings?.opening_balance || 0));
         const nextGoal = Number(data.settings?.savings_goal || 0);
 
+        const localCache = readCache(user.id);
+        const cachedArr = Array.isArray(localCache.extraIncomes)
+          ? localCache.extraIncomes.map((v) => Math.max(0, Number(v) || 0))
+          : null;
+        const cachedSum = cachedArr ? cachedArr.reduce((s, v) => s + v, 0) : null;
+        let nextExtras;
+        if (cachedArr && Math.abs(cachedSum - nextExtra) < 0.001) {
+          nextExtras = cachedArr;
+        } else if (nextExtra > 0) {
+          nextExtras = [nextExtra];
+        } else {
+          nextExtras = [0];
+        }
+
         setExpenses(nextExpenses);
         setFixedExpenses(nextFixed);
         setMonthlyIncome(nextIncome);
-        setExtraIncome(nextExtra);
-        setShowExtraIncome(nextExtra > 0);
+        setExtraIncomes(nextExtras);
         setSavingsGoal(nextGoal);
 
         writeCache(user.id, {
@@ -780,6 +798,7 @@ export default function App() {
           bills: nextFixed,
           monthlyIncome: nextIncome,
           extraIncome: nextExtra,
+          extraIncomes: nextExtras,
           savingsGoal: nextGoal,
         });
       } catch {
@@ -797,8 +816,16 @@ export default function App() {
   // Persist local cache whenever financial state updates
   useEffect(() => {
     if (!user) return;
-    writeCache(user.id, { expenses, bills: fixedExpenses, monthlyIncome, extraIncome, savingsGoal });
-  }, [user, expenses, fixedExpenses, monthlyIncome, extraIncome, savingsGoal]);
+    writeCache(user.id, { expenses, bills: fixedExpenses, monthlyIncome, extraIncome, extraIncomes, savingsGoal });
+  }, [user, expenses, fixedExpenses, monthlyIncome, extraIncome, extraIncomes, savingsGoal]);
+
+  // Focus newly added extra income box
+  useEffect(() => {
+    if (pendingFocusExtraIdx.current === null) return;
+    const idx = pendingFocusExtraIdx.current;
+    pendingFocusExtraIdx.current = null;
+    extraInputRefs.current[idx]?.focus();
+  }, [extraIncomes]);
 
   // Cleanup pending timers on unmount
   const settingsSyncTimer = useRef(null);
@@ -932,8 +959,7 @@ export default function App() {
     setExpenses([]);
     setFixedExpenses([]);
     setMonthlyIncome(0);
-    setExtraIncome(0);
-    setShowExtraIncome(false);
+    setExtraIncomes([0]);
     setSavingsGoal(0);
     setLastDeleted(null);
     setMonthFilter(currentMonthStr);
@@ -1155,6 +1181,7 @@ export default function App() {
       currency,
       monthlyIncome,
       extraIncome,
+      extraIncomes,
       savingsGoal,
       fixedExpenses,
       expenses,
@@ -1785,51 +1812,56 @@ export default function App() {
                 />
               </label>
 
-              {showExtraIncome || extraIncome > 0 ? (
-                <div className="extra-income-field">
+              {extraIncomes.map((val, idx) => (
+                <div key={idx} className="extra-income-field">
                   <span className="extra-plus" aria-hidden="true">+</span>
                   <input
-                    ref={extraIncomeInputRef}
+                    ref={(el) => {
+                      extraInputRefs.current[idx] = el;
+                    }}
                     type="number"
                     min="0"
-                    value={extraIncome || ""}
-                    placeholder="Extra"
-                    aria-label="Extra income from other sources"
+                    value={val || ""}
+                    placeholder={idx === 0 ? "Extra" : `Extra ${idx + 1}`}
+                    aria-label={`Extra income ${idx + 1}`}
                     title="Extra money from other sources"
                     onChange={(e) => {
-                      const next = Math.max(0, Number(e.target.value) || 0);
-                      setExtraIncome(next);
-                      syncSettingsRemote(monthlyIncome, savingsGoal, next);
+                      const nextVal = Math.max(0, Number(e.target.value) || 0);
+                      const nextArr = extraIncomes.map((item, i) => (i === idx ? nextVal : item));
+                      const nextSum = nextArr.reduce((s, v) => s + (Number(v) || 0), 0);
+                      setExtraIncomes(nextArr);
+                      syncSettingsRemote(monthlyIncome, savingsGoal, nextSum);
                     }}
                   />
                   <button
                     type="button"
                     className="extra-clear-btn"
-                    aria-label="Clear extra income"
-                    title="Remove extra income"
+                    aria-label={`Remove extra income ${idx + 1}`}
+                    title="Remove this income box"
                     onClick={() => {
-                      setExtraIncome(0);
-                      setShowExtraIncome(false);
-                      syncSettingsRemote(monthlyIncome, savingsGoal, 0);
+                      const nextArr = extraIncomes.filter((_, i) => i !== idx);
+                      const nextSum = nextArr.reduce((s, v) => s + (Number(v) || 0), 0);
+                      setExtraIncomes(nextArr);
+                      syncSettingsRemote(monthlyIncome, savingsGoal, nextSum);
                     }}
                   >
                     <X size={13} />
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  className="ghost-btn extra-add-btn"
-                  aria-label="Add extra income"
-                  title="Add extra money from somewhere else"
-                  onClick={() => {
-                    setShowExtraIncome(true);
-                    setTimeout(() => extraIncomeInputRef.current?.focus(), 0);
-                  }}
-                >
-                  <Plus size={14} />
-                </button>
-              )}
+              ))}
+
+              <button
+                type="button"
+                className="ghost-btn extra-add-btn"
+                aria-label="Add another income box"
+                title="Add another income box"
+                onClick={() => {
+                  pendingFocusExtraIdx.current = extraIncomes.length;
+                  setExtraIncomes((prev) => [...prev, 0]);
+                }}
+              >
+                <Plus size={14} />
+              </button>
             </div>
 
             <label className="inline-field">
@@ -1928,7 +1960,12 @@ export default function App() {
                 </strong>
                 <span className="pulse-metric-sub">
                   {extraIncome > 0
-                    ? `${currencySymbol}${monthlyIncome.toFixed(0)} + ${currencySymbol}${extraIncome.toFixed(0)} extra`
+                    ? extraIncomes.filter((v) => v > 0).length <= 2
+                      ? `${currencySymbol}${monthlyIncome.toFixed(0)} + ${extraIncomes
+                          .filter((v) => v > 0)
+                          .map((v) => `${currencySymbol}${Number(v).toFixed(0)}`)
+                          .join(" + ")}`
+                      : `${currencySymbol}${monthlyIncome.toFixed(0)} + ${currencySymbol}${extraIncome.toFixed(0)} extra`
                     : totalIncome > 0
                       ? `${currencySymbol}${(totalIncome / daysInMonth).toFixed(2)} / day`
                       : "Set income above"}
