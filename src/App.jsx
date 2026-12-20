@@ -37,6 +37,7 @@ import {
   MapPin,
   Sparkles,
   Repeat,
+  CalendarRange,
 } from "lucide-react";
 import ThreeBackground from "./ThreeBackground.jsx";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton.jsx";
@@ -279,6 +280,76 @@ function formatLocalDateStr(d) {
   const mo = String(d.getMonth() + 1).padStart(2, "0");
   const dy = String(d.getDate()).padStart(2, "0");
   return `${yr}-${mo}-${dy}`;
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function parseExpenseDate(dateStr) {
+  const raw = String(dateStr || "").trim();
+  if (!raw) return { start: "", end: "" };
+  const idx = raw.indexOf("..");
+  if (idx === -1) return { start: raw, end: "" };
+  const a = raw.slice(0, idx).trim();
+  const b = raw.slice(idx + 2).trim();
+  if (!a) return { start: b, end: "" };
+  if (!b || b === a) return { start: a, end: "" };
+  return a <= b ? { start: a, end: b } : { start: b, end: a };
+}
+
+function encodeExpenseDate(start, end) {
+  const a = String(start || "").trim();
+  const b = String(end || "").trim();
+  if (!a) return b;
+  if (!b || b === a) return a;
+  return a <= b ? `${a}..${b}` : `${b}..${a}`;
+}
+
+function formatShortDatePart(dateStr, includeYear = false) {
+  const parts = String(dateStr || "").split("-");
+  if (parts.length !== 3) return dateStr;
+  const yr = parts[0];
+  const moIdx = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  if (!Number.isFinite(moIdx) || moIdx < 0 || moIdx > 11 || !Number.isFinite(day)) return dateStr;
+  return includeYear ? `${day} ${SHORT_MONTHS[moIdx]} ${yr}` : `${day} ${SHORT_MONTHS[moIdx]}`;
+}
+
+function formatExpenseDateRange(dateStr) {
+  const { start, end } = parseExpenseDate(dateStr);
+  if (!end) return start;
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  return `${formatShortDatePart(start, !sameYear)} – ${formatShortDatePart(end, !sameYear)}`;
+}
+
+function expenseMatchesMonth(dateStr, ym) {
+  const { start, end } = parseExpenseDate(dateStr);
+  if (!start || start.length < 7) return false;
+  const startYm = start.slice(0, 7);
+  const endYm = end && end.length >= 7 ? end.slice(0, 7) : startYm;
+  return startYm <= ym && ym <= endYm;
+}
+
+function getExpenseMonths(dateStr) {
+  const { start, end } = parseExpenseDate(dateStr);
+  if (!start || start.length < 7) return [];
+  const startYm = start.slice(0, 7);
+  const endYm = end && end.length >= 7 ? end.slice(0, 7) : startYm;
+  if (startYm === endYm) return [startYm];
+  const [sy, sm] = startYm.split("-").map(Number);
+  const [ey, em] = endYm.split("-").map(Number);
+  if (!sy || !sm || !ey || !em) return [startYm, endYm];
+  const months = [];
+  let y = sy;
+  let m = sm;
+  while ((y < ey || (y === ey && m <= em)) && months.length < 120) {
+    months.push(`${y}-${String(m).padStart(2, "0")}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return months;
 }
 
 const CATEGORY_HINTS = [
@@ -621,6 +692,8 @@ export default function App() {
   const [ledgerCatTouched, setLedgerCatTouched] = useState(false);
   const [ledgerAutoSuggested, setLedgerAutoSuggested] = useState(false);
   const [ledgerDate, setLedgerDate] = useState(todayStr);
+  const [ledgerIsRange, setLedgerIsRange] = useState(false);
+  const [ledgerEndDate, setLedgerEndDate] = useState("");
   const [ledgerIsFixed, setLedgerIsFixed] = useState(false);
 
   // Inline Edit
@@ -629,6 +702,8 @@ export default function App() {
   const [editAmount, setEditAmount] = useState("");
   const [editCategory, setEditCategory] = useState("Food");
   const [editDate, setEditDate] = useState("");
+  const [editIsRange, setEditIsRange] = useState(false);
+  const [editEndDate, setEditEndDate] = useState("");
   const [editFreq, setEditFreq] = useState("One-time");
 
   // Monthly Fixed Expense Form
@@ -923,12 +998,15 @@ export default function App() {
       return;
     }
     setError("");
-    doAddExpense(cleanTitle, num, ledgerCategory, ledgerDate || todayStr, ledgerIsFixed ? "Fixed" : "One-time");
+    const encodedDate = encodeExpenseDate(ledgerDate || todayStr, ledgerIsRange ? ledgerEndDate : "");
+    doAddExpense(cleanTitle, num, ledgerCategory, encodedDate, ledgerIsFixed ? "Fixed" : "One-time");
     setLedgerAmount("");
     setLedgerTitle("");
     setLedgerCatTouched(false);
     setLedgerAutoSuggested(false);
     setLedgerDate(todayStr);
+    setLedgerIsRange(false);
+    setLedgerEndDate("");
     setLedgerIsFixed(false);
   };
 
@@ -962,11 +1040,14 @@ export default function App() {
   };
 
   const startEdit = (e) => {
+    const parsed = parseExpenseDate(e.date);
     setEditingId(e.id);
     setEditTitle(e.title || "");
     setEditAmount(String(e.amount ?? ""));
     setEditCategory(e.category || "Other");
-    setEditDate(e.date || todayStr);
+    setEditDate(parsed.start || todayStr);
+    setEditIsRange(Boolean(parsed.end));
+    setEditEndDate(parsed.end || "");
     setEditFreq(e.frequency || "One-time");
   };
 
@@ -977,11 +1058,12 @@ export default function App() {
       setError("Description and positive amount are required.");
       return;
     }
+    const nextDate = encodeExpenseDate(editDate || todayStr, editIsRange ? editEndDate : "");
     setError("");
     setExpenses((prev) =>
       prev.map((row) =>
         row.id === id
-          ? { ...row, title: cleanTitle, amount: num, category: editCategory, date: editDate || todayStr, frequency: editFreq }
+          ? { ...row, title: cleanTitle, amount: num, category: editCategory, date: nextDate, frequency: editFreq }
           : row
       )
     );
@@ -999,7 +1081,7 @@ export default function App() {
           title: cleanTitle,
           amount: num,
           category: editCategory,
-          date: editDate || todayStr,
+          date: nextDate,
           frequency: editFreq,
         }),
       });
@@ -1086,7 +1168,7 @@ export default function App() {
   const availableMonths = useMemo(() => {
     const set = new Set([currentMonthStr]);
     expenses.forEach((e) => {
-      if (e.date && e.date.length >= 7) set.add(e.date.slice(0, 7));
+      getExpenseMonths(e.date).forEach((ym) => set.add(ym));
     });
     return Array.from(set).sort().reverse();
   }, [expenses, currentMonthStr]);
@@ -1099,11 +1181,11 @@ export default function App() {
 
   const monthExpenses = useMemo(() => {
     if (monthFilter === "All") return expenses;
-    return expenses.filter((e) => e.date?.startsWith(monthFilter));
+    return expenses.filter((e) => expenseMatchesMonth(e.date, monthFilter));
   }, [expenses, monthFilter]);
 
   const activeMonthExpenses = useMemo(() => {
-    return expenses.filter((e) => e.date?.startsWith(activeMonth));
+    return expenses.filter((e) => expenseMatchesMonth(e.date, activeMonth));
   }, [expenses, activeMonth]);
 
   const totalIncome = monthlyIncome + extraIncome;
@@ -1132,9 +1214,10 @@ export default function App() {
     const targetMonth = activeMonth;
     const perDay = {};
     expenses
-      .filter((e) => e.date?.startsWith(targetMonth))
+      .filter((e) => expenseMatchesMonth(e.date, targetMonth))
       .forEach((e) => {
-        const day = Number(e.date.slice(8, 10));
+        const { start } = parseExpenseDate(e.date);
+        const day = start.startsWith(targetMonth) ? Number(start.slice(8, 10)) : 1;
         if (day >= 1 && day <= daysInMonth) {
           perDay[day] = (perDay[day] || 0) + Number(e.amount || 0);
         }
@@ -1163,7 +1246,7 @@ export default function App() {
       const d = new Date(cy, cm - 1 - offset, 1);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
       const spent = expenses
-        .filter((e) => e.date?.startsWith(ym))
+        .filter((e) => expenseMatchesMonth(e.date, ym))
         .reduce((s, e) => s + Number(e.amount || 0), 0);
       rows.push({
         label: d.toLocaleDateString("en-US", { month: "short" }),
@@ -1185,8 +1268,20 @@ export default function App() {
       if (typeFilter === "Flexible" && isFixedExpense(e)) return false;
       return true;
     });
-    if (sortBy === "newest") list = [...list].sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.id - a.id);
-    if (sortBy === "oldest") list = [...list].sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id - b.id);
+    if (sortBy === "newest") {
+      list = [...list].sort((a, b) => {
+        const ap = parseExpenseDate(a.date);
+        const bp = parseExpenseDate(b.date);
+        return (bp.end || bp.start).localeCompare(ap.end || ap.start) || b.id - a.id;
+      });
+    }
+    if (sortBy === "oldest") {
+      list = [...list].sort((a, b) => {
+        const ap = parseExpenseDate(a.date);
+        const bp = parseExpenseDate(b.date);
+        return ap.start.localeCompare(bp.start) || a.id - b.id;
+      });
+    }
     if (sortBy === "highest") list = [...list].sort((a, b) => b.amount - a.amount);
     if (sortBy === "lowest") list = [...list].sort((a, b) => a.amount - b.amount);
     return list;
@@ -1241,8 +1336,8 @@ export default function App() {
     const prevM = wm === 1 ? 12 : wm - 1;
     const prevYm = `${prevY}-${String(prevM).padStart(2, "0")}`;
 
-    const currRows = expenses.filter((e) => e.date?.startsWith(target));
-    const prevRows = expenses.filter((e) => e.date?.startsWith(prevYm));
+    const currRows = expenses.filter((e) => expenseMatchesMonth(e.date, target));
+    const prevRows = expenses.filter((e) => expenseMatchesMonth(e.date, prevYm));
     const currTotal = currRows.reduce((s, e) => s + Number(e.amount || 0), 0);
     const prevTotal = prevRows.reduce((s, e) => s + Number(e.amount || 0), 0);
     const deltaPct = prevTotal > 0 ? Math.round(((currTotal - prevTotal) / prevTotal) * 100) : null;
@@ -1285,7 +1380,8 @@ export default function App() {
     const trackedDays = target === currentMonthStr ? Math.min(currentDayNum, totalDays) : totalDays;
     const dayTotals = {};
     currRows.forEach((e) => {
-      if (e.date) dayTotals[e.date] = (dayTotals[e.date] || 0) + Number(e.amount || 0);
+      const { start } = parseExpenseDate(e.date);
+      if (start) dayTotals[start] = (dayTotals[start] || 0) + Number(e.amount || 0);
     });
     const spendDaysCount = Object.keys(dayTotals).length;
     const noSpendDays = Math.max(0, trackedDays - spendDaysCount);
@@ -1357,13 +1453,54 @@ export default function App() {
                 <option key={f}>{f}</option>
               ))}
             </select>
-            <input type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)} aria-label="Edit date" />
             <div className="row-actions">
               <button type="submit" className="row-icon-btn" aria-label="Save changes">
                 <Check size={14} />
               </button>
               <button type="button" className="row-icon-btn" onClick={() => setEditingId(null)} aria-label="Cancel edit">
                 <X size={14} />
+              </button>
+            </div>
+            <div className="edit-date-group">
+              <input
+                type="date"
+                value={editDate}
+                onChange={(ev) => {
+                  const next = ev.target.value;
+                  setEditDate(next);
+                  if (editIsRange && editEndDate && next && editEndDate < next) {
+                    setEditEndDate(next);
+                  }
+                }}
+                aria-label={editIsRange ? "Edit start date" : "Edit date"}
+              />
+              {editIsRange && (
+                <>
+                  <span className="date-range-sep" aria-hidden="true">–</span>
+                  <input
+                    type="date"
+                    min={editDate || undefined}
+                    value={editEndDate}
+                    onChange={(ev) => setEditEndDate(ev.target.value)}
+                    aria-label="Edit end date"
+                  />
+                </>
+              )}
+              <button
+                type="button"
+                aria-pressed={editIsRange}
+                className={`ghost-btn range-toggle-btn ${editIsRange ? "active" : ""}`}
+                onClick={() => {
+                  setEditIsRange((prev) => {
+                    const next = !prev;
+                    if (next && !editEndDate) setEditEndDate(editDate || todayStr);
+                    return next;
+                  });
+                }}
+                title="Toggle date range"
+              >
+                <CalendarRange size={13} />
+                <span>Range</span>
               </button>
             </div>
           </form>
@@ -1380,7 +1517,7 @@ export default function App() {
             <span aria-hidden="true">·</span>
             <span>{e.frequency || "One-time"}</span>
             <span aria-hidden="true">·</span>
-            <span className="mono">{e.date}</span>
+            <span className="mono">{formatExpenseDateRange(e.date)}</span>
           </div>
         </div>
         <div className="ledger-right">
@@ -1883,6 +2020,55 @@ export default function App() {
                 placeholder="Description (e.g. Groceries, Rent, Coffee)"
                 aria-label="Expense description"
               />
+              <div className="ledger-date-row">
+                <div className="date-range-inputs">
+                  <input
+                    type="date"
+                    value={ledgerDate}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setLedgerDate(next);
+                      if (ledgerIsRange && ledgerEndDate && next && ledgerEndDate < next) {
+                        setLedgerEndDate(next);
+                      }
+                    }}
+                    aria-label={ledgerIsRange ? "Start date" : "Expense date"}
+                  />
+                  {ledgerIsRange && (
+                    <>
+                      <span className="date-range-sep" aria-hidden="true">–</span>
+                      <input
+                        type="date"
+                        min={ledgerDate || undefined}
+                        value={ledgerEndDate}
+                        onChange={(e) => setLedgerEndDate(e.target.value)}
+                        aria-label="End date"
+                      />
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={ledgerIsRange}
+                  className={`ghost-btn range-toggle-btn ${ledgerIsRange ? "active" : ""}`}
+                  onClick={() => {
+                    setLedgerIsRange((prev) => {
+                      const next = !prev;
+                      if (next && !ledgerEndDate) setLedgerEndDate(ledgerDate || todayStr);
+                      return next;
+                    });
+                  }}
+                  title="Choose a date range (e.g. 1 Dec – 18 Dec)"
+                >
+                  <CalendarRange size={14} />
+                  <span>Range</span>
+                </button>
+                {ledgerIsRange && ledgerDate && ledgerEndDate && (
+                  <span className="date-range-preview mono">
+                    {formatExpenseDateRange(encodeExpenseDate(ledgerDate, ledgerEndDate))}
+                  </span>
+                )}
+              </div>
               <div className="ledger-add-actions">
                 <select
                   value={ledgerCategory}
@@ -1898,12 +2084,6 @@ export default function App() {
                     <option key={c}>{c}</option>
                   ))}
                 </select>
-                <input
-                  type="date"
-                  value={ledgerDate}
-                  onChange={(e) => setLedgerDate(e.target.value)}
-                  aria-label="Expense date"
-                />
                 <button
                   type="button"
                   aria-pressed={ledgerIsFixed}

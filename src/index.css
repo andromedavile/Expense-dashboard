@@ -683,21 +683,58 @@ select:focus {
   border-bottom: 1px solid var(--stroke);
 }
 
+.ledger-date-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.date-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.date-range-inputs input[type="date"] {
+  flex: 1 1 132px;
+  min-width: 0;
+}
+
+.date-range-sep {
+  color: var(--ink-muted);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.date-range-preview {
+  font-size: 11.5px;
+  color: var(--accent);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
 .ledger-add-actions {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr 152px auto auto;
+  grid-template-columns: 1fr auto auto;
   gap: 10px;
   align-items: center;
 }
 
-.fixed-toggle-btn {
+.fixed-toggle-btn,
+.range-toggle-btn {
   padding: 8px 14px;
   gap: 7px;
   color: var(--ink-dim);
+  flex-shrink: 0;
 }
 
-.fixed-toggle-btn.active {
+.fixed-toggle-btn.active,
+.range-toggle-btn.active {
   background: var(--accent-tint);
   border-color: var(--accent);
   color: var(--accent);
@@ -991,10 +1028,24 @@ select:focus {
 
 .edit-inline {
   display: grid;
-  grid-template-columns: 1.4fr 86px 110px 104px 126px auto;
+  grid-template-columns: 1.5fr 92px 118px 110px auto;
   gap: 8px;
   width: 100%;
   align-items: center;
+}
+
+.edit-date-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-date-group input[type="date"] {
+  flex: 1 1 136px;
+  min-width: 0;
+  max-width: 185px;
 }
 
 /* --- RATIO HEADER & FIXED BILL FORM --- */
@@ -1384,6 +1435,18 @@ select:focus {
   .ledger-add-form,
   .ledger-add-actions {
     grid-template-columns: 1fr;
+  }
+  .date-range-inputs {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+  .date-range-inputs input[type="date"],
+  .edit-date-group input[type="date"] {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .date-range-sep {
+    display: none;
   }
 }
 
