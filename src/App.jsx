@@ -316,9 +316,13 @@ function formatShortDatePart(dateStr, includeYear = false) {
 
 function formatExpenseDateRange(dateStr) {
   const { start, end } = parseExpenseDate(dateStr);
-  if (!end) return start;
+  if (!start) return "";
+  if (!end) return formatShortDatePart(start, true);
   const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  return `${formatShortDatePart(start, !sameYear)} – ${formatShortDatePart(end, !sameYear)}`;
+  if (sameYear) {
+    return `${formatShortDatePart(start, false)} – ${formatShortDatePart(end, true)}`;
+  }
+  return `${formatShortDatePart(start, true)} – ${formatShortDatePart(end, true)}`;
 }
 
 function expenseMatchesMonth(dateStr, ym) {
@@ -2597,7 +2601,7 @@ export default function App() {
                   </strong>
                   <span className="wrapped-tile-sub">
                     {wrappedStats.peakDay
-                      ? `Peak day: ${wrappedStats.peakDay.date.slice(5)} (${currencySymbol}${wrappedStats.peakDay.amount.toFixed(0)})`
+                      ? `Peak day: ${formatExpenseDateRange(wrappedStats.peakDay.date)} (${currencySymbol}${wrappedStats.peakDay.amount.toFixed(0)})`
                       : "No spend spikes recorded"}
                   </span>
                 </div>
